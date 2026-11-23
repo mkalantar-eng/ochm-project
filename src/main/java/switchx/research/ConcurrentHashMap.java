@@ -54,7 +54,6 @@ import java.util.Spliterator;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountedCompleter;
 import java.util.concurrent.ForkJoinPool;
-import java.util.concurrent.Helpers;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.LockSupport;
@@ -74,6 +73,8 @@ import java.util.function.ToIntFunction;
 import java.util.function.ToLongBiFunction;
 import java.util.function.ToLongFunction;
 import java.util.stream.Stream;
+import jdk.internal.access.JavaUtilConcurrentTLRAccess;
+import jdk.internal.access.SharedSecrets;
 import jdk.internal.misc.Unsafe;
 import jdk.internal.util.ArraysSupport;
 import jdk.internal.vm.annotation.Stable;
@@ -660,7 +661,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         public final V getValue()   { return val; }
         public final int hashCode() { return key.hashCode() ^ val.hashCode(); }
         public final String toString() {
-            return Helpers.mapEntryToString(key, val);
+            return mapEntryToString(key, val);
         }
         public final V setValue(V value) {
             throw new UnsupportedOperationException();
@@ -2350,7 +2351,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
             CounterCell c; long v; int m;
             boolean uncontended = true;
             if (cs == null || (m = cs.length - 1) < 0 ||
-                (c = cs[ThreadLocalRandom.getProbe() & m]) == null ||
+                (c = cs[getProbe() & m]) == null ||
                 !(uncontended =
                   U.compareAndSetLong(c, CELLVALUE, v = c.value, v + x))) {
                 fullAddCount(x, uncontended);
@@ -2603,9 +2604,9 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     // See LongAdder version for explanation
     private final void fullAddCount(long x, boolean wasUncontended) {
         int h;
-        if ((h = ThreadLocalRandom.getProbe()) == 0) {
-            ThreadLocalRandom.localInit();      // force initialization
-            h = ThreadLocalRandom.getProbe();
+        if ((h = getProbe()) == 0) {
+            ThreadLocalRandom.current();         // force initialization
+            h = getProbe();
             wasUncontended = true;
         }
         boolean collide = false;                // True if last slot nonempty
@@ -2655,7 +2656,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                     collide = false;
                     continue;                   // Retry with expanded table
                 }
-                h = ThreadLocalRandom.advanceProbe(h);
+                h = advanceProbe(h);
             }
             else if (cellsBusy == 0 && counterCells == cs &&
                      U.compareAndSetInt(this, CELLSBUSY, 0, 1)) {
@@ -3544,7 +3545,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         public V getValue()      { return val; }
         public int hashCode()    { return key.hashCode() ^ val.hashCode(); }
         public String toString() {
-            return Helpers.mapEntryToString(key, val);
+            return mapEntryToString(key, val);
         }
 
         public boolean equals(Object o) {
@@ -6375,6 +6376,54 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 }
             }
         }
+    }
+
+    // Replacements for package-private java.util.concurrent APIs that are
+    // not accessible outside that package.
+
+    /**
+     * Copied from java.util.concurrent.Helpers#mapEntryToString.
+     * An implementation of Map.Entry.toString().
+     */
+    private static String mapEntryToString(Object key, Object val) {
+        final String k, v;
+        final int klen, vlen;
+        final char[] chars =
+            new char[(klen = (k = objectToString(key)).length()) +
+                     (vlen = (v = objectToString(val)).length()) + 1];
+        k.getChars(0, klen, chars, 0);
+        chars[klen] = '=';
+        v.getChars(0, vlen, chars, klen + 1);
+        return new String(chars);
+    }
+
+    /** Copied from java.util.concurrent.Helpers#objectToString. */
+    private static String objectToString(Object x) {
+        // Extreme compatibility with StringBuilder.append(null)
+        String s;
+        return (x == null || (s = x.toString()) == null) ? "null" : s;
+    }
+
+    /**
+     * ThreadLocalRandom probe access, as done by
+     * java.util.concurrent.atomic.Striped64.
+     */
+    private static final JavaUtilConcurrentTLRAccess TLR =
+        SharedSecrets.getJavaUtilConcurrentTLRAccess();
+
+    /**
+     * Returns the ThreadLocalRandom probe value for the current carrier thread.
+     */
+    private static int getProbe() {
+        return TLR.getThreadLocalRandomProbe();
+    }
+
+    /**
+     * Pseudo-randomly advances and records the given probe value for the
+     * given carrier thread.
+     */
+    private static int advanceProbe(int probe) {
+        return TLR.advanceThreadLocalRandomProbe(probe);
     }
 
     // Unsafe mechanics
