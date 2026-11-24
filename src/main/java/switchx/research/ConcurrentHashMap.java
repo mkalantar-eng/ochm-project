@@ -2585,9 +2585,30 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * A padded cell for distributing counts.  Adapted from LongAdder
      * and Striped64.  See their internal docs for explanation.
      */
-    @jdk.internal.vm.annotation.Contended static final class CounterCell {
-        volatile long value;
+    static final class CounterCell extends CounterCellValue {
+        // 128 bytes of trailing padding (same width as @Contended's default).
+        long q00, q01, q02, q03, q04, q05, q06, q07,
+             q08, q09, q10, q11, q12, q13, q14, q15;
         CounterCell(long x) { value = x; }
+    }
+
+    /*
+     * Manual padding for CounterCell. The original uses
+     * @jdk.internal.vm.annotation.Contended, but HotSpot ignores that
+     * annotation for classes outside the boot/platform class loaders unless
+     * -XX:-RestrictContended is given, which leaves adjacent cells sharing a
+     * cache line (false sharing under concurrent size updates). HotSpot lays
+     * out superclass fields before subclass fields, so padding via the class
+     * hierarchy reliably isolates 'value' on its own cache lines.
+     */
+    abstract static class CounterCellPadding {
+        // 128 bytes of leading padding.
+        long p00, p01, p02, p03, p04, p05, p06, p07,
+             p08, p09, p10, p11, p12, p13, p14, p15;
+    }
+
+    abstract static class CounterCellValue extends CounterCellPadding {
+        volatile long value;
     }
 
     final long sumCount() {
@@ -6437,7 +6458,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     private static final long CELLSBUSY
         = U.objectFieldOffset(ConcurrentHashMap.class, "cellsBusy");
     private static final long CELLVALUE
-        = U.objectFieldOffset(CounterCell.class, "value");
+        = U.objectFieldOffset(CounterCellValue.class, "value");
     private static final long ABASE = U.arrayBaseOffset(Node[].class);
     private static final int ASHIFT;
 
