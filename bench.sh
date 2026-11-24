@@ -6,6 +6,7 @@
 #   ./bench.sh --quick WriteBenchmark  # only benchmarks matching a regex
 #   ./bench.sh -p size=1000 -prof gc   # any JMH option is passed through
 #   ./bench.sh --no-contended-variant  # skip the extra switchx run with -XX:-RestrictContended
+#   ./bench.sh --pollute               # warm both maps up with mixed key types (fair JIT type profiles)
 #   ./bench.sh -l                      # list benchmarks
 #
 # JAVA_HOME defaults to the local JDK 25; override with JAVA_HOME=... ./bench.sh

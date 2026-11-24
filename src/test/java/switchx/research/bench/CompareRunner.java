@@ -41,7 +41,8 @@ import org.openjdk.jmh.runner.options.TimeValue;
  * </ol>
  *
  * <p>Own options: {@code --quick} (1 fork, 3x1s warmup, 3x1s measurement),
- * {@code --no-contended-variant}. Every other argument is passed to JMH unchanged
+ * {@code --no-contended-variant}, {@code --pollute} (warm both maps up with mixed key types first, see
+ * {@link Maps#pollute()}). Every other argument is passed to JMH unchanged
  * (e.g. a benchmark regex, {@code -f 3}, {@code -p size=1000}, {@code -prof gc}).
  */
 public final class CompareRunner {
@@ -56,6 +57,8 @@ public final class CompareRunner {
     /** Same fixed heap for every fork so GC sizing is not a variable. */
     static final String[] HEAP = {"-Xms2g", "-Xmx2g", "-XX:+AlwaysPreTouch"};
 
+    static boolean pollute;
+
     static final String COL_JDK = "jdk";
     static final String COL_SW = "switchx";
     static final String COL_SW_CONTENDED = "switchx -RestrictContended";
@@ -63,11 +66,13 @@ public final class CompareRunner {
     public static void main(String[] args) throws RunnerException, IOException {
         boolean quick = false;
         boolean contendedVariant = true;
+        String tag = "";
         List<String> jmhArgs = new ArrayList<>();
         for (String a : args) {
             switch (a) {
                 case "--quick" -> quick = true;
                 case "--no-contended-variant" -> contendedVariant = false;
+                case "--pollute" -> { pollute = true; tag = "-polluted"; }
                 case "-h", "-l", "-lp", "-lprof", "-lrf" -> {
                     org.openjdk.jmh.Main.main(args);
                     return;
@@ -89,7 +94,7 @@ public final class CompareRunner {
                 ? new ArrayList<>(cli.getParameter("impl").get())
                 : List.of(Maps.JDK, Maps.SWITCHX);
 
-        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + tag;
         Path outDir = Path.of("target", "jmh-results");
         Files.createDirectories(outDir);
 
@@ -119,6 +124,7 @@ public final class CompareRunner {
         System.out.println();
         System.out.println("==== ConcurrentHashMap comparison  (JVM: " + System.getProperty("java.vm.name") + " "
                 + System.getProperty("java.runtime.version") + ", CPUs: " + Runtime.getRuntime().availableProcessors() + ") ====");
+        System.out.println("key-type profile pollution: " + (pollute ? "ON (both maps warmed up with mixed key types)" : "off"));
         System.out.println("delta: positive = switchx faster than jdk; '~' = difference within combined 99.9% error");
         System.out.println();
         table.print(System.out, variant != null);
@@ -144,6 +150,7 @@ public final class CompareRunner {
         List<String> jvmArgs = new ArrayList<>();
         jvmArgs.addAll(Arrays.asList(EXPORTS));
         jvmArgs.addAll(Arrays.asList(HEAP));
+        if (pollute) jvmArgs.add("-Dbench.pollute=true");
         jvmArgs.addAll(Arrays.asList(extraJvmArgs));
         if (cli.getJvmArgsAppend().hasValue()) {
             jvmArgs.addAll(cli.getJvmArgsAppend().get());

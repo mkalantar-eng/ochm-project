@@ -18,7 +18,66 @@ final class Maps {
     static final String JDK = "jdk";
     static final String SWITCHX = "switchx";
 
+    /** Set by CompareRunner --pollute: -Dbench.pollute=true. */
+    static final boolean POLLUTE = Boolean.getBoolean("bench.pollute");
+
+    static {
+        if (POLLUTE) {
+            pollute();
+        }
+    }
+
     private Maps() {}
+
+    /** Key type used only for profile pollution. */
+    private record PollKey(int id) {}
+
+    /**
+     * Makes the JIT type profiles of both map classes look like real-world use with many key
+     * types, before any benchmark code runs.
+     *
+     * <p>The JDK's ConcurrentHashMap is shared with the JDK itself and with JMH, so call sites
+     * such as {@code key.hashCode()} / {@code key.equals()} inside it have already seen many
+     * key classes (megamorphic: not inlined). The switchx copy is private to the benchmark and
+     * would otherwise only ever see Integer (monomorphic: inlined), an unfair advantage.
+     * This runs the same mixed-key workload on both classes so they start from equivalent
+     * profiles. It runs in every fork regardless of {@code impl}, so both forks do identical work.
+     */
+    static void pollute() {
+        final int rounds = 200_000;
+        final int keySpace = 1024;
+        Object[][] keys = new Object[5][keySpace];
+        for (int i = 0; i < keySpace; i++) {
+            keys[0][i] = "k" + i;
+            keys[1][i] = (long) i;
+            keys[2][i] = (double) i;
+            keys[3][i] = new PollKey(i);
+            keys[4][i] = i + 100_000;           // Integer too, as in real use
+        }
+        @SuppressWarnings("unchecked")
+        ConcurrentMap<Object, Object>[] maps = new ConcurrentMap[] {
+                new java.util.concurrent.ConcurrentHashMap<>(),
+                new switchx.research.ConcurrentHashMap<>()
+        };
+        long sink = 0;
+        for (ConcurrentMap<Object, Object> m : maps) {
+            for (int r = 0; r < rounds; r++) {
+                Object k = keys[r % 5][(r / 5) & (keySpace - 1)];
+                m.put(k, k);
+                m.putIfAbsent(k, k);
+                if (m.get(k) != null) sink++;
+                if (m.containsKey(k)) sink++;
+                m.computeIfAbsent(k, x -> x);
+                m.merge(k, k, (a, b) -> a);
+                m.compute(k, (kk, v) -> v);
+                m.replace(k, k);
+                if ((r & 3) == 0) m.remove(k);
+            }
+            for (Object v : m.values()) sink += v.hashCode();
+            sink += m.size();
+        }
+        if (sink == 42) System.out.print("");  // keep the work observable
+    }
 
     static ConcurrentMap<Integer, Integer> create(String impl) {
         return switch (impl) {
