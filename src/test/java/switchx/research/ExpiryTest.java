@@ -1,0 +1,539 @@
+package switchx.research;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.ObjectInputStream;
+import java.io.ObjectOutputStream;
+import java.io.Serializable;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.junit.jupiter.api.Test;
+
+class ExpiryTest {
+
+    /** One expiry tick: 2^28 ns, about 268 ms. */
+    static final long TICK = 1L << 28;
+    static final Duration NEVER = ConcurrentHashMap.EXPIRY_NEVER;
+
+    static final class ManualTicker implements Ticker {
+        final AtomicLong now = new AtomicLong(1_000_000_000L);
+        public long read() { return now.get(); }
+        void advance(long nanos) { now.addAndGet(nanos); }
+        void advance(Duration d) { advance(d.toNanos()); }
+    }
+
+    final ManualTicker ticker = new ManualTicker();
+
+    ConcurrentHashMap<String,String> map(Duration defaultTtl) {
+        return new ConcurrentHashMap<>(16, defaultTtl, ticker);
+    }
+
+    // ---- basics and rounding
+
+    @Test
+    void mapWithoutTtlsNeverCreatesAnIndex() {
+        ConcurrentHashMap<String,String> m = new ConcurrentHashMap<>();
+        m.put("a", "1");
+        m.computeIfAbsent("b", k -> "2");
+        m.merge("a", "x", String::concat);
+        assertEquals(Map.of("a", "1x", "b", "2"), Map.copyOf(m));
+        assertEquals(new ExpiryStats(0, 0, 0), m.expiryStats());
+        assertEquals(Long.MAX_VALUE, m.nextExpiryDelay(TimeUnit.NANOSECONDS));
+        assertEquals(0, m.expireNow());
+        assertEquals(NEVER, m.getTtl("a"));
+    }
+
+    @Test
+    void entryIsNeverHiddenBeforeItsTtlAndAtMostOneTickAfter() {
+        var m = map(NEVER);
+        m.put("k", "v", Duration.ofMillis(100));
+        ticker.advance(Duration.ofMillis(99));
+        assertEquals("v", m.get("k"));
+        // rounded up to the next tick boundary: still visible just before it
+        ticker.advance(TICK - Duration.ofMillis(99).toNanos() - 1);
+        assertEquals("v", m.get("k"));
+        ticker.advance(TICK);
+        assertNull(m.get("k"));
+        assertFalse(m.containsKey("k"));
+        assertEquals("d", m.getOrDefault("k", "d"));
+    }
+
+    @Test
+    void defaultTtlAppliesAndPlainPutResetsIt() {
+        var m = map(Duration.ofSeconds(1));
+        m.put("k", "v1");
+        ticker.advance(Duration.ofMillis(800));
+        m.put("k", "v2");                        // D1: reset to the default
+        ticker.advance(Duration.ofMillis(800));
+        assertEquals("v2", m.get("k"));
+        ticker.advance(Duration.ofSeconds(1));
+        assertNull(m.get("k"));
+    }
+
+    @Test
+    void keepTtlKeepsTheExistingDeadline() {
+        var m = map(Duration.ofSeconds(10));
+        m.put("k", "v1", Duration.ofSeconds(1));
+        ticker.advance(Duration.ofMillis(500));
+        assertEquals("v1", m.put("k", "v2", ConcurrentHashMap.KEEP_TTL));
+        ticker.advance(Duration.ofSeconds(1));
+        assertNull(m.get("k"));
+        // a new entry with KEEP_TTL gets the default
+        m.put("n", "v", ConcurrentHashMap.KEEP_TTL);
+        ticker.advance(Duration.ofSeconds(5));
+        assertEquals("v", m.get("n"));
+    }
+
+    @Test
+    void neverExpiringEntriesInAMapWithADefaultTtl() {
+        var m = map(Duration.ofSeconds(1));
+        m.put("forever", "v", NEVER);
+        m.put("short", "v");
+        ticker.advance(Duration.ofDays(400));
+        assertEquals("v", m.get("forever"));
+        assertNull(m.get("short"));
+        assertEquals(NEVER, m.getTtl("forever"));
+        m.expireNow();
+        assertEquals(1, m.size());
+    }
+
+    @Test
+    void hugeTtlSaturatesToNever() {
+        var m = map(NEVER);
+        m.put("k", "v", Duration.ofDays(365L * 100));
+        assertEquals(NEVER, m.getTtl("k"));
+    }
+
+    @Test
+    void constructorRejectsBadDefaults() {
+        assertThrows(IllegalArgumentException.class, () -> map(Duration.ZERO));
+        assertThrows(IllegalArgumentException.class, () -> map(Duration.ofSeconds(-1)));
+        assertThrows(IllegalArgumentException.class, () -> map(ConcurrentHashMap.KEEP_TTL));
+        assertThrows(NullPointerException.class, () -> map(null));
+    }
+
+    // ---- already-past TTL (design §6.1)
+
+    @Test
+    void zeroTtlRemovesAndNeverInserts() {
+        var m = map(NEVER);
+        assertNull(m.put("a", "v", Duration.ZERO));
+        assertFalse(m.containsKey("a"));
+        m.put("a", "old");
+        assertEquals("old", m.put("a", "new", Duration.ofSeconds(-5)));
+        assertFalse(m.containsKey("a"));
+        assertEquals(0, m.size());
+        m.put("b", "old");
+        assertEquals("old", m.putIfAbsent("b", "new", Duration.ZERO));  // present: unchanged
+        assertEquals("old", m.get("b"));
+        assertNull(m.putIfAbsent("c", "new", Duration.ZERO));
+        assertFalse(m.containsKey("c"));
+        assertFalse(m.replace("b", "nope", "x", Duration.ZERO));
+        assertTrue(m.replace("b", "old", "x", Duration.ZERO));
+        assertFalse(m.containsKey("b"));
+        assertEquals(2, m.expiryStats().expiredCount());
+    }
+
+    // ---- writes that meet an expired entry treat it as absent (design §5.1)
+
+    @Test
+    void writesTreatExpiredEntriesAsAbsent() {
+        var m = map(Duration.ofSeconds(1));
+        for (String k : List.of("put", "pia", "rep", "rem", "remkv", "cia", "cip", "cmp", "mrg"))
+            m.put(k, "old");
+        ticker.advance(Duration.ofSeconds(2));
+
+        assertNull(m.put("put", "new"));
+        assertEquals("new", m.get("put"));
+        assertNull(m.putIfAbsent("pia", "new"));
+        assertEquals("new", m.get("pia"));
+        assertNull(m.replace("rep", "new"));
+        assertFalse(m.containsKey("rep"));
+        assertNull(m.remove("rem"));
+        assertFalse(m.remove("remkv", "old"));
+        assertEquals("new", m.computeIfAbsent("cia", k -> "new"));
+        assertNull(m.computeIfPresent("cip", (k, v) -> fail("must not be called")));
+        assertEquals("seen:null", m.compute("cmp", (k, v) -> "seen:" + v));
+        assertEquals("new", m.merge("mrg", "new", (a, b) -> fail("must not be called")));
+
+        // put, pia, cia, cmp, mrg present again
+        assertEquals(5, m.size());
+        assertEquals(9, m.expiryStats().expiredCount());
+    }
+
+    @Test
+    void updateOfLiveEntryDoesNotCountAsExpiry() {
+        var m = map(Duration.ofSeconds(1));
+        m.put("k", "v");
+        assertEquals("v", m.put("k", "w"));
+        assertEquals("w", m.replace("k", "x"));
+        assertEquals("x", m.computeIfAbsent("k", k -> "y"));
+        assertEquals("xz", m.merge("k", "z", String::concat));
+        assertEquals(0, m.expiryStats().expiredCount());
+    }
+
+    // ---- traversals hide expired entries
+
+    @Test
+    void viewsAndBulkOperationsSkipExpiredEntries() {
+        var m = map(NEVER);
+        for (int i = 0; i < 100; i++)
+            m.put("k" + i, "v" + i, (i % 2 == 0) ? Duration.ofSeconds(1) : NEVER);
+        ticker.advance(Duration.ofSeconds(2));
+
+        Set<String> expected = new HashSet<>();
+        for (int i = 1; i < 100; i += 2)
+            expected.add("k" + i);
+        assertEquals(expected, new HashSet<>(m.keySet()));
+        assertEquals(50, countIter(m.values().iterator()));
+        assertEquals(50, countIter(m.entrySet().iterator()));
+        assertEquals(50, m.keySet().stream().count());
+        assertEquals(50, m.keySet().parallelStream().count());
+        assertEquals(50, m.reduceValuesToLong(1, v -> 1L, 0L, Long::sum));
+        assertFalse(m.containsValue("v0"));
+        assertTrue(m.containsValue("v1"));
+        assertFalse(m.toString().contains("k0="));
+        int[] n = {0};
+        m.forEach((k, v) -> n[0]++);
+        assertEquals(50, n[0]);
+        m.forEach(1, (k, v) -> { assertTrue(expected.contains(k)); });
+    }
+
+    static int countIter(java.util.Iterator<?> it) {
+        int n = 0;
+        while (it.hasNext()) { it.next(); n++; }
+        return n;
+    }
+
+    // ---- maintenance
+
+    @Test
+    void sizeDrainsDueEntries() {
+        var m = map(Duration.ofSeconds(1));
+        for (int i = 0; i < 1000; i++)
+            m.put("k" + i, "v");
+        assertEquals(1000, m.size());
+        ticker.advance(Duration.ofSeconds(2));
+        assertEquals(0, m.size());            // gated drain, 1000 nodes < budget
+        assertTrue(m.isEmpty());
+        assertEquals(1000, m.expiryStats().expiredCount());
+    }
+
+    @Test
+    void expireNowRespectsItsBudgetAndResumes() {
+        var m = map(Duration.ofSeconds(1));
+        for (int i = 0; i < 100; i++)
+            m.put("k" + i, "v");
+        ticker.advance(Duration.ofSeconds(2));
+        assertEquals(10, m.expireNow(10));
+        assertEquals(90, m.mappingCountNoDrain());
+        int total = 10, r;
+        while ((r = m.expireNow(7)) > 0)
+            total += r;
+        assertEquals(100, total);
+        assertEquals(0, m.mappingCountNoDrain());
+        assertTrue(m.expiryStats().drainBudgetExhausted() > 0);
+    }
+
+    @Test
+    void writesDrainOnceATickHasPassed() {
+        var m = map(Duration.ofSeconds(1));
+        for (int i = 0; i < 500; i++)
+            m.put("k" + i, "v");
+        ticker.advance(Duration.ofSeconds(2));
+        m.put("trigger", "v");                // passes the tick gate and drains
+        assertEquals(1, m.mappingCountNoDrain());
+    }
+
+    @Test
+    void extendedDeadlinesAreRefiledNotExpired() {
+        var m = map(Duration.ofSeconds(1));
+        m.put("k", "v");
+        for (int i = 0; i < 20; i++) {          // keep rewriting: always fresh
+            ticker.advance(Duration.ofMillis(500));
+            m.put("k", "v" + i);
+            assertEquals(0, m.expireNow());
+        }
+        assertEquals("v19", m.get("k"));
+        ticker.advance(Duration.ofSeconds(2));
+        assertEquals(1, m.expireNow());
+        assertEquals(0, m.mappingCountNoDrain());
+    }
+
+    @Test
+    void shortenedTtlHidesOnTimeAndIsRemovedByTheDrain() {
+        var m = map(NEVER);
+        m.put("k", "v", Duration.ofMinutes(10));
+        m.expireNow();          // moves the node into its 10-minute wheel slot
+        assertTrue(m.setTtl("k", Duration.ofSeconds(1)));
+        ticker.advance(Duration.ofSeconds(2));
+        assertNull(m.get("k"));                   // hidden on time
+        assertEquals(0, m.expireNow());           // removal waits for the old slot (design §4.2)
+        ticker.advance(Duration.ofMinutes(11));
+        assertEquals(1, m.expireNow());
+        assertEquals(0, m.mappingCountNoDrain());
+    }
+
+    @Test
+    void ttlsBeyondOneWheelRevolution() {
+        var m = map(NEVER);
+        m.put("k", "v", Duration.ofHours(1));   // ~13 revolutions of ~18 min
+        for (int i = 0; i < 59; i++) {
+            ticker.advance(Duration.ofMinutes(1));
+            assertEquals(0, m.expireNow());
+        }
+        assertEquals("v", m.get("k"));
+        ticker.advance(Duration.ofMinutes(2));
+        assertNull(m.get("k"));                   // an expired hit also drains (design §5.2)
+        m.expireNow();
+        assertEquals(1, m.expiryStats().expiredCount());
+        assertEquals(0, m.mappingCountNoDrain());
+    }
+
+    @Test
+    void longIdleGapsDrainEverySlotOnce() {
+        var m = map(NEVER);
+        for (int i = 0; i < 2000; i++)
+            m.put("k" + i, "v", Duration.ofSeconds(1 + i));
+        ticker.advance(Duration.ofDays(3));
+        assertEquals(2000, m.expireNow());
+    }
+
+    @Test
+    void setTtlAndGetTtl() {
+        var m = map(NEVER);
+        assertFalse(m.setTtl("missing", Duration.ofSeconds(1)));
+        assertNull(m.getTtl("missing"));
+        m.put("k", "v");
+        assertEquals(NEVER, m.getTtl("k"));
+        assertTrue(m.setTtl("k", Duration.ofSeconds(10)));
+        Duration ttl = m.getTtl("k");
+        assertTrue(ttl.compareTo(Duration.ofSeconds(10)) >= 0, ttl.toString());
+        assertTrue(ttl.compareTo(Duration.ofSeconds(10).plusNanos(TICK)) <= 0, ttl.toString());
+        assertTrue(m.setTtl("k", NEVER));
+        ticker.advance(Duration.ofDays(1));
+        assertEquals("v", m.get("k"));
+        assertTrue(m.setTtl("k", Duration.ZERO));
+        assertFalse(m.containsKey("k"));
+        assertEquals(1, m.expiryStats().expiredCount());
+    }
+
+    @Test
+    void nextExpiryDelay() {
+        var m = map(NEVER);
+        m.put("never", "v");
+        assertEquals(Long.MAX_VALUE, m.nextExpiryDelay(TimeUnit.NANOSECONDS));
+        m.put("k", "v", Duration.ofSeconds(5));
+        long d = m.nextExpiryDelay(TimeUnit.NANOSECONDS);
+        assertTrue(d >= Duration.ofSeconds(5).toNanos(), "never early: " + d);
+        assertTrue(d <= Duration.ofSeconds(5).toNanos() + 2 * TICK, "about one tick late at most: " + d);
+        ticker.advance(Duration.ofSeconds(6));
+        assertEquals(0L, m.nextExpiryDelay(TimeUnit.NANOSECONDS));
+        m.expireNow();
+        assertEquals(Long.MAX_VALUE, m.nextExpiryDelay(TimeUnit.NANOSECONDS));
+    }
+
+    // ---- node copies: resize and tree bins (validate by key, design §4.4)
+
+    @Test
+    void entriesSurviveResizeAndStillExpire() {
+        var m = new ConcurrentHashMap<Integer,Integer>(2, Duration.ofSeconds(1), ticker);
+        for (int i = 0; i < 50_000; i++)          // many resizes copy the nodes
+            m.put(i, i);
+        ticker.advance(Duration.ofMillis(500));
+        for (int i = 0; i < 50_000; i += 2)       // refresh half
+            m.put(i, -i);
+        ticker.advance(Duration.ofMillis(800));
+        assertEquals(25_000, m.expireNow());
+        for (int i = 0; i < 50_000; i++)
+            assertEquals(i % 2 == 0 ? Integer.valueOf(-i) : null, m.get(i));
+        ticker.advance(Duration.ofSeconds(1));
+        assertEquals(25_000, m.expireNow());
+        assertEquals(0, m.mappingCountNoDrain());
+    }
+
+    record Collider(int id) implements Comparable<Collider>, Serializable {
+        @Override public int hashCode() { return 42; }
+        @Override public int compareTo(Collider o) { return Integer.compare(id, o.id); }
+    }
+
+    @Test
+    void treeBinsExpireAndHide() {
+        var m = new ConcurrentHashMap<Collider,String>(256, Duration.ofSeconds(1), ticker);
+        for (int i = 0; i < 40; i++)              // one bin, treeified
+            m.put(new Collider(i), "v" + i, (i < 20) ? Duration.ofSeconds(1) : NEVER);
+        ticker.advance(Duration.ofSeconds(2));
+        // put meets the expired TreeNode under the bin lock and reuses it;
+        // the write then passes the tick gate and drains the other 19
+        assertNull(m.put(new Collider(3), "again"));
+        assertEquals(20, m.expiryStats().expiredCount());
+        assertNull(m.computeIfPresent(new Collider(4), (k, v) -> "x"));
+        assertEquals("m", m.merge(new Collider(5), "m", String::concat));
+        assertEquals(0, m.expireNow());
+        for (int i = 0; i < 40; i++)
+            assertEquals(i == 3 ? "again" : i == 5 ? "m" : i < 20 ? null : "v" + i,
+                         m.get(new Collider(i)));          // 20 expired; 3 handled by the writes
+        assertEquals(22, m.size());               // 20 never + k3 + k5 (k4 removed)
+        ticker.advance(Duration.ofSeconds(2));
+        assertEquals(2, m.expireNow());           // default TTL on the two rewrites
+        assertEquals(20, m.size());               // the tree may untreeify on the way
+    }
+
+    @Test
+    void drainTriggeredInsideAComputeNeverTouchesTheLockedBin() {
+        var m = new ConcurrentHashMap<Collider,String>(256, NEVER, ticker);
+        m.put(new Collider(0), "never");
+        m.put(new Collider(1), "short", Duration.ofSeconds(1));    // same bin (hash 42)
+        ticker.advance(Duration.ofSeconds(2));
+        // the function's read hits the expired entry, which runs the drain
+        // while this thread holds the bin lock of the compute
+        assertEquals("x", m.computeIfAbsent(new Collider(2), k -> {
+            assertNull(m.get(new Collider(1)));
+            return "x";
+        }));
+        assertEquals("x", m.get(new Collider(2)));
+        assertEquals("never", m.get(new Collider(0)));
+        m.expireNow();                            // the re-queued node is removed now
+        assertEquals(2, m.size());
+        assertEquals(1, m.expiryStats().expiredCount());
+    }
+
+    // ---- serialization
+
+    @Test
+    void serializationKeepsRemainingTtlAndSkipsExpired() throws Exception {
+        var m = map(Duration.ofMinutes(5));
+        m.put("gone", "v", Duration.ofSeconds(1));
+        m.put("never", "v", NEVER);
+        m.put("hour", "v", Duration.ofHours(1));
+        ticker.advance(Duration.ofSeconds(2));
+
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (ObjectOutputStream out = new ObjectOutputStream(bos)) { out.writeObject(m); }
+        @SuppressWarnings("unchecked")
+        ConcurrentHashMap<String,String> copy = (ConcurrentHashMap<String,String>)
+            new ObjectInputStream(new ByteArrayInputStream(bos.toByteArray())).readObject();
+
+        assertEquals(Set.of("never", "hour"), copy.keySet());
+        assertEquals(Duration.ofMinutes(5), copy.defaultTtl());
+        assertEquals(NEVER, copy.getTtl("never"));
+        Duration left = copy.getTtl("hour");
+        assertTrue(left.compareTo(Duration.ofMinutes(59)) > 0 && left.compareTo(Duration.ofHours(1)) < 0,
+                   left.toString());
+    }
+
+    // ---- concurrency
+
+    @Test
+    void untimedFastPathHandsOverWhenTheFirstTtlWriteRaces() throws Exception {
+        for (int round = 0; round < 20; round++) {
+            var m = new ConcurrentHashMap<Integer,Integer>(16, NEVER, ticker);
+            int keys = 512, threads = 4;
+            CountDownLatch go = new CountDownLatch(1);
+            List<Thread> ts = new ArrayList<>();
+            List<Throwable> errors = java.util.Collections.synchronizedList(new ArrayList<>());
+            for (int t = 0; t < threads; t++) {
+                final boolean ttlWriter = (t == 0);
+                Thread th = new Thread(() -> {
+                    try {
+                        go.await();
+                        ThreadLocalRandom r = ThreadLocalRandom.current();
+                        for (int i = 0; i < 20_000; i++) {
+                            int k = r.nextInt(keys);
+                            if (ttlWriter && i % 4 == 0)
+                                m.put(k, -1, Duration.ofSeconds(1));      // the first one creates the index
+                            else switch (r.nextInt(4)) {
+                                case 0 -> m.put(k, k);
+                                case 1 -> m.remove(k);
+                                case 2 -> m.replace(k, k + 1);
+                                default -> m.putIfAbsent(k, k);
+                            }
+                        }
+                    } catch (Throwable e) {
+                        errors.add(e);
+                    }
+                });
+                ts.add(th);
+                th.start();
+            }
+            go.countDown();
+            for (Thread th : ts)
+                th.join();
+            assertEquals(List.of(), errors);
+            // a value of -1 can only come from a TTL write: after its TTL it must be gone,
+            // and every value written by a plain put must never expire
+            ticker.advance(Duration.ofSeconds(5));
+            m.expireNow();
+            for (int k = 0; k < keys; k++) {
+                Integer v = m.get(k);
+                assertTrue(v == null || v != -1, "TTL entry outlived its TTL: " + k);
+                if (v != null)
+                    assertEquals(NEVER, m.getTtl(k), "plain write kept a TTL: " + k);
+            }
+            assertEquals(countIter(m.keySet().iterator()), m.mappingCountNoDrain());
+        }
+    }
+
+    @Test
+    void concurrentWritersReadersAndDrainsKeepCountsConsistent() throws Exception {
+        var m = new ConcurrentHashMap<Integer,Integer>(16, Duration.ofSeconds(1), ticker);
+        int threads = Math.max(4, Runtime.getRuntime().availableProcessors());
+        int keys = 20_000;
+        CountDownLatch go = new CountDownLatch(1);
+        List<Thread> ts = new ArrayList<>();
+        List<Throwable> errors = java.util.Collections.synchronizedList(new ArrayList<>());
+        for (int t = 0; t < threads; t++) {
+            final int id = t;
+            Thread th = new Thread(() -> {
+                try {
+                    go.await();
+                    ThreadLocalRandom r = ThreadLocalRandom.current();
+                    for (int i = 0; i < 200_000; i++) {
+                        int k = r.nextInt(keys);
+                        switch (r.nextInt(8)) {
+                            case 0 -> m.put(k, k, Duration.ofMillis(r.nextInt(1, 3000)));
+                            case 1 -> m.remove(k);
+                            case 2 -> m.computeIfAbsent(k, x -> x);
+                            case 3 -> m.merge(k, 1, Integer::sum);
+                            case 4 -> m.compute(k, (x, v) -> v == null ? x : null);
+                            case 5 -> { if (id == 0 && i % 1000 == 0) ticker.advance(Duration.ofMillis(50)); }
+                            case 6 -> m.size();
+                            default -> m.get(k);
+                        }
+                    }
+                } catch (Throwable e) {
+                    errors.add(e);
+                }
+            });
+            ts.add(th);
+            th.start();
+        }
+        go.countDown();
+        for (Thread th : ts)
+            th.join();
+        assertEquals(List.of(), errors);
+
+        // whatever is live now is countable; after everything expires, nothing is left
+        int live = 0;
+        for (int k = 0; k < keys; k++)
+            if (m.get(k) != null) live++;
+        assertEquals(live, countIter(m.keySet().iterator()));
+        ticker.advance(Duration.ofSeconds(10));
+        m.expireNow();
+        assertEquals(0, m.mappingCountNoDrain());
+        assertTrue(m.isEmpty());
+        for (int k = 0; k < keys; k++)
+            assertNull(m.get(k));
+    }
+}
