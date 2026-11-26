@@ -2242,6 +2242,11 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * @throws NullPointerException if the specified key or value is null
      */
     public V putIfAbsent(K key, V value) {
+        V v;
+        if (value == null)
+            throw new NullPointerException();
+        if ((v = get(key)) != null)    // lock-free hit, outside the big putVal (design §10.11)
+            return v;
         return putVal(key, value, true);
     }
 
@@ -2397,6 +2402,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     public V computeIfAbsent(K key, Function<? super K, ? extends V> mappingFunction) {
         if (key == null || mappingFunction == null)
             throw new NullPointerException();
+        V v;
+        if ((v = get(key)) != null)    // lock-free hit, as for putIfAbsent (design §10.11)
+            return v;
         int h = spread(key.hashCode());
         WriteOp op = beginWrite(key, TTL_DEFAULT);
         int dl = newDeadline(op);

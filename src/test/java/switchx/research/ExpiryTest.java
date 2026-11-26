@@ -662,4 +662,49 @@ class ExpiryTest {
         assertEquals(50, it[0]);
         assertEquals(100, m.mappingCountNoDrain());
     }
+
+    // ---- absent-only fast paths search the whole bin (chain and tree)
+
+    /** Keys that all land in one bin; Comparable so a TreeBin orders them. */
+    record Col(int id) implements Comparable<Col> {
+        @Override public int hashCode() { return 42; }
+        @Override public int compareTo(Col o) { return Integer.compare(id, o.id); }
+    }
+
+    @Test
+    void absentOnlyFastPathsSeeEveryNodeOfTheBinAndSkipExpiredOnes() {
+        for (int keys : new int[] {4, 12}) {          // 4: a chain; 12: a TreeBin (capacity 64)
+            ManualTicker ticker = new ManualTicker();
+            ObservableConcurrentHashMap<Col,String> m =
+                new ObservableConcurrentHashMap<>(64, NEVER, ticker);
+            for (int i = 0; i < keys; i++)          // odd ids expire, even ids never do
+                m.put(new Col(i), "v" + i, (i % 2 == 1) ? Duration.ofSeconds(1) : NEVER);
+            Col last = new Col(keys - 2), lastOdd = new Col(keys - 1);   // the bin's last never / expiring keys
+            // hits on a node that is not the bin's first: value returned, function not called
+            assertEquals("v" + last.id(), m.putIfAbsent(last, "x"));
+            assertEquals("v" + last.id(), m.computeIfAbsent(last, k -> { throw new AssertionError("called"); }));
+            assertEquals("v" + lastOdd.id(), m.putIfAbsent(lastOdd, "x"));
+            ticker.advance(Duration.ofSeconds(2));
+            // expired nodes count as absent, wherever they are in the bin
+            assertNull(m.putIfAbsent(lastOdd, "new"), "bin of " + keys);
+            assertEquals("new", m.get(lastOdd));
+            assertEquals("computed", m.computeIfAbsent(new Col(1), k -> "computed"));
+            assertEquals("v" + last.id(), m.putIfAbsent(last, "x"));
+        }
+    }
+
+    @Test
+    void absentOnlyFastPathsWithoutTtlsSeeEveryNodeOfTheBin() {
+        ObservableConcurrentHashMap<Col,String> m = new ObservableConcurrentHashMap<>(64);
+        for (int i = 0; i < 12; i++) {
+            m.put(new Col(i), "v" + i);
+            for (int j = 0; j <= i; j++) {             // chain first, then a TreeBin
+                assertEquals("v" + j, m.putIfAbsent(new Col(j), "x"));
+                final int jj = j;
+                assertEquals("v" + j, m.computeIfAbsent(new Col(j), k -> "y" + jj));
+            }
+        }
+        assertNull(m.putIfAbsent(new Col(99), "z"));
+        assertEquals(13, m.size());
+    }
 }

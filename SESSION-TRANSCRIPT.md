@@ -999,15 +999,47 @@ Level at equal events per op. The rest of the gap is our second event, and 5–1
 
 Design §10.10; results in `docs/bench-results/2026-11-26-reduce-profile/`. Committed.
 
+## 42. Lock-free pre-check for `putIfAbsent` and `computeIfAbsent` hits
+
+*"add lock-free pre-check for putIfAbsent and computeIfAbsent hits"*
+
+**First attempt:** search the whole bin lock-free in place of the JDK's first-node check.
+- `computeIfAbsent` hits +15 %, but `putIfAbsent` hits −16 % against the JDK map.
+- `PrintInlining`: `putVal` (507 bytes) is too big to inline, so every hit called into it.
+- Reverted.
+
+**Chosen:** `get(key)` first in `putIfAbsent` and `computeIfAbsent`, as Caffeine does. The write path stays JDK code.
+- `putIfAbsent` hit, 1 K: 447 → **816** ops/µs (+83 %, Caffeine 951).
+- `putIfAbsent` hit, 1 M: +27 % (Caffeine +32 %).
+- `computeIfAbsent` hit: **+21 %**, ahead of Caffeine (+7 %).
+- Misses unchanged.
+- Semantics unchanged: `get` hides expired entries, and a hit was never a write.
+
+**Tests:** two new tests with colliding keys (chain and tree bin). The expiry one fails if the pre-check ignores expiry. 86 tests.
+
+Design §10.11; results in `docs/bench-results/2026-11-26-absent-hit-precheck/`.
+
+*"update sesssion transacript then commit everything"*: transcript and open items updated, then §42 committed.
+
 ---
 
 ## Appendix: open items at the end of the session
 
-- Steps 1 and 2 (§37) are committed. §38–39 (four-implementation standard suite, legends, long run, index compaction, plain-language summary) are committed.
+- Everything through §42 is committed:
+  - steps 1–2 (§37);
+  - four-implementation standard suite, legends, long run, index compaction, plain-language summary (§38–39);
+  - mode-D delivery fixes (§40);
+  - JDK traversal loop for untimed maps (§41);
+  - `get`-first `putIfAbsent`/`computeIfAbsent` hits (§42).
 - From the long run (§38, design §10.8):
   - ~~profile mode D against Caffeine's async listener~~ done (§40);
   - ~~profile `reduceValuesSequential` at 1 K~~ done (§41: −28 % → −8 %);
-  - add a lock-free pre-check for `putIfAbsent` and `computeIfAbsent` hits, as Caffeine does.
+  - ~~add a lock-free pre-check for `putIfAbsent` and `computeIfAbsent` hits~~ done (§42).
+- New follow-ups from §40–42:
+  - mode D: per-delivered-event cost is now ahead of Caffeine; what is left is rejection under CPU saturation (bounded queues by design, D8);
+  - `reduceValuesSequential` at 1 K still −8 % (per-call branch);
+  - full iteration at 1 M −5 to −13 % (40 B vs 32 B nodes; `TimedNode` would remove it);
+  - `putIfAbsent` hits 4–14 % behind Caffeine.
 - Review items not done (§32): 6 (precomputed per-key registration arrays), 8 (wheel in its own class).
 - Phase 3 candidates (design §10): filter registration, `ExpiryPolicy`, expired-node dropping and copy-filing in `transfer`, optional `TimedNode` (removes the +8 B/node write cost), hierarchical wheel, mode C (user `Executor`), `entriesExpired(List)` batching.
 - Not done in phase 2: per-cache `keyType`/`valueType` checks; `ExpiryScheduler`/pacer for standalone maps (§5.4).

@@ -1,0 +1,10 @@
+Benchmark                                          Params        Thr Mode  Unit                            jdk                  switchx       delta                 caffeine       delta
+ComputeBenchmark.computeIfAbsentHit                size=65536      4 thrpt ops/us              144.758 ± 3.806          175.475 ± 8.921      +21.2%          154.960 ± 7.725     +7.0% ~
+ComputeBenchmark.computeIfAbsentMissRemove         size=65536      4 thrpt ops/us               33.600 ± 2.022           33.924 ± 1.070     +1.0% ~           25.045 ± 1.491      -25.5%
+WriteBenchmark.putIfAbsentHitConcurrent            size=1000000    4 thrpt ops/us               27.491 ± 2.062           34.945 ± 1.097      +27.1%           36.400 ± 1.544      +32.4%
+WriteBenchmark.putIfAbsentHitConcurrent            size=1000       4 thrpt ops/us             447.171 ± 32.958         815.898 ± 43.734      +82.5%         950.524 ± 28.990     +112.6%
+WriteBenchmark.putRemoveConcurrent                 size=1000000    4 thrpt ops/us               17.385 ± 0.693           17.096 ± 0.366     -1.7% ~           12.765 ± 0.501      -26.6%
+WriteBenchmark.putRemoveConcurrent                 size=1000       4 thrpt ops/us               39.157 ± 1.107           38.670 ± 0.976     -1.2% ~           25.486 ± 1.565      -34.9%
+
+CSV:  /home/kalantar/develop/scm/git/observable-map/target/jmh-results/comparison-20261126-192500-polluted.csv
+JSON: /home/kalantar/develop/scm/git/observable-map/target/jmh-results/results-20261126-192500-polluted*.json

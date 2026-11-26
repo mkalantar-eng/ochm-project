@@ -980,6 +980,44 @@ Ours adds a flat 8 B per entry; Caffeine adds 40 B and Coherence 79–81 B once 
 - The new test asserts that the expired entries are still in the table, then checks sequential and parallel `reduce`, `forEach`, `search`, and iteration.
 - It fails if either `advance` always takes the JDK loop. 84 tests in total.
 
+### 10.11 Lock-free pre-check for `putIfAbsent` and `computeIfAbsent` hits (2026-11-26)
+
+**Starting point:**
+- Caffeine's unbounded map beat the JDK map by +113 % on `putIfAbsent` hits (1 K entries, 4 threads) and +28 % on `computeIfAbsent` hits (§10.8). Ours was level with the JDK map.
+- The JDK (and our copy) checks only the bin's first node without the lock. A hit on any other node takes the bin lock, and on hot keys four threads contend for it.
+
+**First attempt, rejected: search the whole bin lock-free inside `putVal` and `computeIfAbsent`.**
+- `computeIfAbsent` hits gained 15 %, but `putIfAbsent` hits got 16 % *slower* than the JDK map.
+- `-XX:+PrintInlining` shows why: `putVal` (507 bytecode bytes; the JDK's is 432) is "hot method too big" to inline into `putIfAbsent`. Every hit paid a call into a large method, and the larger body made it worse.
+
+**Chosen: a `get(key)` before the write path, as Caffeine does.**
+- `putIfAbsent(k, v)` checks `v` for `null`, then returns `get(k)` if that is non-null; otherwise it calls `putVal`.
+- `computeIfAbsent(k, f)` does the same after its own `null` checks.
+- `get` is small, so the JIT inlines it, and a hit never enters the write path. The write path itself is unchanged (JDK code).
+
+**Semantics are unchanged:**
+- `get` treats an expired entry as absent (`liveValue`), so the locked path then replaces it as before.
+- A hit was never a write: no event, no TTL change.
+- A hit is linearizable at the read, as `get` is.
+- A hit no longer reads the clock (`beginWrite`) or offers to run maintenance; reads never did either.
+- A miss costs one extra lookup, which is cheap because it leaves the bin in cache.
+
+**Results** (`--pollute`, 2 forks, 4 threads). *ops/µs, HIGHER is better; Δ vs jdk.*
+
+| Benchmark | jdk | ours before | ours now | Caffeine |
+|---|---|---|---|---|
+| putIfAbsentHitConcurrent, 1 K | 447 | −4.7 % | **816 (+83 %)** | 951 |
+| putIfAbsentHitConcurrent, 1 M | 27.5 | −1.9 % | **34.9 (+27 %)** | 36.4 |
+| computeIfAbsentHit, 64 K | 145 | +6.8 % | **175 (+21 %)** | 155 |
+| computeIfAbsentMissRemove, 64 K | 33.6 | −0.4 % | 33.9 (+1 %, ~) | 25.0 |
+
+Ours now beats Caffeine on `computeIfAbsent` hits and is within 4–14 % of it on `putIfAbsent` hits.
+
+**Tests:**
+- `absentOnlyFastPathsSeeEveryNodeOfTheBinAndSkipExpiredOnes`: keys with one shared hash, in a chain bin and in a tree bin. Hits on non-first nodes return the value without calling the function; an expired node anywhere in the bin counts as absent.
+- `absentOnlyFastPathsWithoutTtlsSeeEveryNodeOfTheBin`.
+- The first test fails if the pre-check ignores expiry. 86 tests.
+
 ## 11. `CacheFactory`: several independent caches in one application
 
 Modelled on Coherence's `CacheFactory.getCache(name)` and its cache-config name mapping. The factory is an **object, not only a static singleton**, so tests and separate subsystems can each have their own.
@@ -1174,7 +1212,7 @@ So the rule for every decision was: **if a feature would make reads lock, make w
 
 **Where we are behind, and what is left to do:**
 - **Background (mode D) listeners:** now level with Caffeine's at equal events per write. They are still 1.4× behind on put+remove with 4 writers (we send 2 events, Caffeine 1), and they reject events when writers saturate the CPU (§10.9).
-- **`putIfAbsent`/`computeIfAbsent` on an existing key:** Caffeine first checks without locking. We could copy that.
+- ~~`putIfAbsent`/`computeIfAbsent` on an existing key~~: done (§10.11). Hits now run at about `get` speed: +83 % and +21 % against the JDK map, level with or ahead of Caffeine.
 - **Bulk iteration:** `reduceValuesSequential` on small maps is 8 % slower than the JDK map (was 28 %, §10.10). Full iteration over large maps is 5–13 % slower, because our nodes are 8 bytes larger.
 - **Standalone maps** read the system clock on each timed read, so they are only as fast as Caffeine there.
 
