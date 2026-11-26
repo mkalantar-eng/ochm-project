@@ -17,7 +17,8 @@ final class CacheImpl<K,V> extends ConcurrentHashMap<K,V> implements Cache<K,V> 
 
     @SuppressWarnings("this-escape")
     CacheImpl(String name, CacheFactory factory, CacheConfig<K,V> config,
-              Ticker ticker, long origin, TickClock clock, CacheHooks hooks, int callerDrainLag) {
+              Ticker ticker, long origin, TickClock clock, CacheHooks hooks, int callerDrainLag,
+              int eventSeed) {
         super(config.initialCapacity(), ttlCode(config.defaultTtl()), ticker, origin);
         this.name = name;
         this.factory = factory;
@@ -25,6 +26,7 @@ final class CacheImpl<K,V> extends ConcurrentHashMap<K,V> implements Cache<K,V> 
         this.cachedClock = clock;
         this.hooks = hooks;
         this.callerDrainLag = callerDrainLag;
+        this.eventSeed = eventSeed;
         this.drainNodeBudget = config.drainNodeBudget();
         this.drainTimeBudget = config.drainTimeBudget().toNanos();
         this.wheelSlots = config.wheelSlots();
@@ -38,7 +40,7 @@ final class CacheImpl<K,V> extends ConcurrentHashMap<K,V> implements Cache<K,V> 
 
     @Override
     public CacheStats stats() {
-        return new CacheStats(name, mappingCountNoDrain(), expiryStats());
+        return new CacheStats(name, mappingCountNoDrain(), expiryStats(), rejectedEventCount());
     }
 
     @Override
@@ -51,9 +53,9 @@ final class CacheImpl<K,V> extends ConcurrentHashMap<K,V> implements Cache<K,V> 
         addKeyListener(listener, key, false, config.defaultDelivery());
     }
 
-    void markDestroyed() {
+    void markDestroyed(boolean now) {
         destroyed = true;
-        destroy();
+        destroy(now);
     }
 
     /** Caches belong to their factory; copy into a plain map to serialize contents. */

@@ -515,7 +515,7 @@ The crossover is roughly where a listener takes longer than about 1 µs. **That 
   - the dispatcher spins briefly, then parks, and sets a `parked` flag before it parks;
   - a writer calls `unpark` only if that flag is set, so there is no system call per event.
 - **When the queue is full (D8):** the incoming event is **rejected**, never queued, and the writer never blocks.
-  - The writer thread calls the listener's `rejectItem(event)` with the rejected event, then increments `rejectedEvents`.
+  - The writer thread increments `rejectedEvents`, then calls the listener's `rejectItem(event)` with the rejected event.
   - `rejectItem` runs synchronously on the writer, outside the bin lock (like mode B), so it must be cheap; it is how the listener learns it has a gap for that key.
   - Per-key order of the *delivered* events is unaffected; the rejected event is simply missing from the stream.
   - `BLOCK` and `CALLER_RUNS` are **not offered**: blocking couples writers to listener speed, and caller-runs would break per-key order.
@@ -632,6 +632,26 @@ The crossover is roughly where a listener takes longer than about 1 µs. **That 
 - **Not done:** the optional per-cache `keyType`/`valueType` checks, and `ExpiryScheduler`/pacer for standalone maps (§5.4); the timekeeper covers factory caches.
 
 **Tests:** `FactoryTest` (18): registry, conflicts, schemes, destroy and close (thread stops), one thread for 50 caches, default factory, default delivery, cached tick vs real clock, no caller drains while the timekeeper keeps up, fallback when it falls behind, no-fallback mode, backlog loops, OFF mode, shared tick scale, timely expiry in an idle cache from the real thread (never early, about one tick late at most), and a 2-second race of 4 writers with the real timekeeper checked against a mode-A replay model.
+
+### 10.4 Phase 2, step 3 status: mode D (factory dispatcher threads)
+
+**Implemented:** `Delivery.ASYNC` on factory caches (per registration, or per cache through `CacheConfig.defaultDelivery`), `EventDispatcher` (package-private), `FactoryConfig.eventThreads` (default `min(4, max(1, NCPU/2))`) and `eventQueueCapacity` (default 8192 per thread, rounded up to a power of two), `CacheFactory.flushEvents(Duration)`, `CacheStats.rejectedEvents`, and D8 rejection through `MapListener.rejectItem`. Standalone maps still reject `ASYNC` with `IllegalStateException`.
+
+**How it works**
+- **Threads:** `<factory>-events-<i>`, daemon, created on the first `ASYNC` registration in any cache of the factory (no threads before that), shared by all its caches, stopped by `close()` after the queued events are delivered.
+- **Routing:** lane = `((key.hashCode() ^ cacheSeed) * golden-ratio)`, reduced to `[0, T)` by multiply-shift; `cacheSeed` differs per cache, so caches spread their keys differently.
+- **Queue:** one bounded MPSC array queue per thread (JCTools-style): producers claim a slot with one CAS on a padded producer index and store with release; the consumer reads slots in index order and waits briefly for a claimed slot that is not yet stored.
+- **Per-key order:** the enqueue is part of the under-lock hook of step 1 (`fireLocked`), so it happens under the bin lock and before any head change. A key's events therefore enter its lane in lock order and one thread delivers them in that order. A write's two events (DELETED(EXPIRED), then its own) travel as **one item**: both are queued or both are rejected.
+- **No system call under the lock:** the writer enqueues under the lock and calls `wake(lane)` in `fireAfter`, after the lock. `wake` unparks only if the lane's `parked` flag is set (Dekker: the consumer sets `parked`, then re-checks the queue; the producer CASes the index, then reads `parked`). A 100 ms park timeout is a backstop only.
+- **Full lane (D8):** the item is not queued. After the lock the writer adds the number of rejected events to `rejectedEvents`, then calls `rejectItem(event)` once per rejected event on every mode-D registration that would have received it (lite registrations get lite events). The writer never blocks.
+- **Control callbacks:** `entriesCleared` is called on the clearing thread and is not ordered with events still queued. `destroyCache` (and `close`) waits up to 5 s for the cache's queued events before calling `cacheDestroyed`, so it is the last callback. Events queued before `removeMapListener` may still arrive after it returns.
+- **`destroyCacheNow(name)`:** kills the cache immediately: it marks the map so dispatchers **discard** its queued events, clears it without events, and calls `cacheDestroyed` at once on the calling thread, without waiting. A listener call already running on a dispatcher is not interrupted and may finish after the call returns.
+- **`flushEvents(timeout)`:** waits until everything enqueued before the call is delivered (per-lane delivered index); returns at once on a dispatcher thread.
+- **Cost:** no change for maps without listeners (the gates are untouched); with listeners, two field checks per write when no `ASYNC` registration exists.
+
+**Tests:** `AsyncEventTest` (15): queue order under 4 producers with wrap-around and full queue; capacity rounding; write order on one thread per key; writers not waiting for a slow listener; full-queue rejection (including an expired-entry write whose two events are rejected together) reported on the writer thread and counted; lite and per-key registrations; config default `ASYNC`; expiry events via the dispatcher; A, B and D on one cache see the same per-key sequences; listener writes from the dispatcher; destroy delivers queued events before `cacheDestroyed`; `destroyCacheNow` returns at once and drops queued events; one thread set for 20 caches, stopped by `close`; no threads before the first `ASYNC` registration; a 2-second race of 4 writers with the real timekeeper replayed through a mode-D listener (every transition valid, each key on one thread, final model empty). **Mutation check:** moving the enqueue after the lock makes the race test fail 3 runs out of 3.
+
+**Not done:** the optional `entriesExpired(List)` batch callback; mode C (user `Executor`, phase 3); measuring the B/D crossover (§7.5 estimates ~1 µs per listener call).
 
 ## 11. `CacheFactory`: several independent caches in one application
 

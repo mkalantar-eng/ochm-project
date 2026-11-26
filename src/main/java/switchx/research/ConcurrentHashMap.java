@@ -906,6 +906,17 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     transient int drainNodeBudget = DRAIN_NODE_BUDGET;
     transient long drainTimeBudget = DRAIN_TIME_BUDGET;
     transient int wheelSlots = WHEEL_SLOTS;
+    /**
+     * Mode-D dispatcher, set on the first ASYNC registration (factory
+     * caches only); rejectedEvents is created first and is then non-null.
+     */
+    transient volatile EventDispatcher dispatcher;
+    /** Mode-D events rejected because a lane was full (decision D8). */
+    transient java.util.concurrent.atomic.LongAdder rejectedEvents;
+    /** Mixed into the dispatcher lane hash, so caches spread differently. */
+    transient int eventSeed;
+    /** Set by destroyCacheNow: dispatchers drop this map's queued events. */
+    transient volatile boolean eventsDiscarded;
 
 
     /* ---------------- Public operations -------------- */
@@ -1780,7 +1791,8 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * @param delivery when and where the listener runs
      * @throws NullPointerException if listener or delivery is null
      * @throws IllegalStateException for {@link Delivery#ASYNC} on a map
-     *         that has no event dispatcher (not created by a CacheFactory)
+     *         that has no event dispatcher (not created by a CacheFactory,
+     *         or its factory is closed)
      */
     public void addMapListener(MapListener<? super K, ? super V> listener,
                                boolean lite, Delivery delivery) {
@@ -1837,9 +1849,23 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     private void register(Object key, MapListener<?,?> l, boolean lite, Delivery d) {
         if (l == null || d == null)
             throw new NullPointerException();
-        if (d == Delivery.ASYNC)
-            throw new IllegalStateException(
-                "Delivery.ASYNC needs an event dispatcher; create the map with a CacheFactory");
+        EventDispatcher ed0;
+        if (d == Delivery.ASYNC && (ed0 = dispatcher) != null && ed0.isStopped())
+            throw new IllegalStateException("the CacheFactory is closed");
+        if (d == Delivery.ASYNC && dispatcher == null) {
+            CacheHooks h = hooks;
+            EventDispatcher ed = (h == null) ? null : h.eventDispatcher();
+            if (ed == null)
+                throw new IllegalStateException(h == null
+                    ? "Delivery.ASYNC needs an event dispatcher; create the map with a CacheFactory"
+                    : "the CacheFactory is closed");
+            synchronized (h) {                 // factory-wide, rare
+                if (dispatcher == null) {
+                    rejectedEvents = new java.util.concurrent.atomic.LongAdder();
+                    dispatcher = ed;            // volatile: publishes rejectedEvents
+                }
+            }
+        }
         ListenerSupport.Registration reg = new ListenerSupport.Registration(l, lite, d);
         for (;;) {
             ListenerSupport cur = listeners;
@@ -3549,6 +3575,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         Object oldV, newV;
         boolean built;      // events built (once, under the lock or after it)
         boolean firedLocked; // under-lock delivery done
+        int asyncLane;      // mode D: lane + 1 if queued, -1 if rejected, 0 if neither
         ListenerSupport.Registration[] regs;
         MapEvent<?,?> e1, e2;   // DELETED(EXPIRED) first, then the operation's own event
     }
@@ -3633,16 +3660,53 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     private void fireLocked(WriteOp op) {
         if (!buildEvents(op))
             return;
-        if (op.e1 != null)
-            ListenerSupport.deliver(op.regs, Delivery.SYNC_UNDER_LOCK, op.e1);
-        if (op.e2 != null)
-            ListenerSupport.deliver(op.regs, Delivery.SYNC_UNDER_LOCK, op.e2);
+        ListenerSupport ls = op.ls;
+        if (ls.hasUnderLock) {
+            if (op.e1 != null)
+                ListenerSupport.deliver(op.regs, Delivery.SYNC_UNDER_LOCK, op.e1);
+            if (op.e2 != null)
+                ListenerSupport.deliver(op.regs, Delivery.SYNC_UNDER_LOCK, op.e2);
+        }
+        EventDispatcher d;
+        if (ls.hasAsync && (d = dispatcher) != null &&
+            ListenerSupport.any(op.regs, Delivery.ASYNC)) {
+            // Mode D: enqueued under the lock, so one key's events are
+            // queued in lock order; both events in one item (both or neither).
+            int lane = d.laneFor(eventSeed, op.key);
+            op.asyncLane = d.offer(lane, op) ? lane + 1 : -1;
+        }
     }
 
-    /** Mode B: after the bin lock, on this thread, flattened. */
+    /** After the bin lock: mode-D wake-up or rejection, then mode B (flattened). */
     private void fireAfter(WriteOp op) {
+        int a = op.asyncLane;
+        if (a != 0) {
+            op.asyncLane = 0;
+            afterAsync(op, a);
+        }
         if (op.ls.hasAfter && buildEvents(op))
             ListenerSupport.deliverAfterLock(op.regs, op.e1, op.e2);
+    }
+
+    /**
+     * Wakes the lane the events went to, or (lane full, decision D8)
+     * counts them and calls rejectItem on every mode-D registration
+     * that would have received them, on this thread, outside the lock.
+     */
+    private void afterAsync(WriteOp op, int a) {
+        if (a > 0) {
+            dispatcher.wake(a - 1);
+            return;
+        }
+        rejectedEvents.add((op.e1 != null ? 1 : 0) + (op.e2 != null ? 1 : 0));
+        for (ListenerSupport.Registration r : op.regs) {
+            if (r.delivery == Delivery.ASYNC) {
+                if (op.e1 != null)
+                    ListenerSupport.reject(r, op.e1);
+                if (op.e2 != null)
+                    ListenerSupport.reject(r, op.e2);
+            }
+        }
     }
 
     /** Builds the operation's events once; false if there are none or no one matches. */
@@ -3837,14 +3901,23 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /**
      * For CacheFactory.destroyCache: clears without per-entry events,
-     * tells listeners once, and drops them.
+     * tells listeners once, and drops them. With now == false, queued
+     * mode-D events are delivered first (up to 5 s); with now == true
+     * they are discarded and nothing is waited for.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    final void destroy() {
+    static final long DESTROY_FLUSH_NANOS = 5_000_000_000L;
+
+    final void destroy(boolean now) {
+        if (now)
+            eventsDiscarded = true;              // before anything else: stop async delivery
         ListenerSupport ls = listeners;
         listeners = null;
         clearSilently();
         if (ls != null) {
+            EventDispatcher d;
+            if (!now && ls.hasAsync && (d = dispatcher) != null)
+                d.flush(DESTROY_FLUSH_NANOS);    // queued events first, then cacheDestroyed
             for (ListenerSupport.Registration r : ls.everyone()) {
                 try {
                     ((MapListener)r.listener).cacheDestroyed(this);
@@ -4396,6 +4469,12 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /**
      * Returns a snapshot of this map's expiry counters.
      */
+    /** Mode-D events rejected because a dispatcher queue was full (decision D8). */
+    final long rejectedEventCount() {
+        java.util.concurrent.atomic.LongAdder r = rejectedEvents;
+        return (r == null) ? 0L : r.sum();
+    }
+
     public ExpiryStats expiryStats() {
         ExpiryWheel<K,V> w;
         if ((w = wheel) == null)

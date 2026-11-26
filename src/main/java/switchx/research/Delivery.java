@@ -17,10 +17,24 @@ public enum Delivery {
      */
     SYNC_UNDER_LOCK,
     /**
-     * Mode D: on a factory-owned dispatcher thread, in per-key order.
-     * Requires a map created by a {@code CacheFactory}. When the queue is
-     * full the event is rejected and {@link MapListener#rejectItem} is
-     * called instead (decision D8).
+     * Mode D: on one of the factory's dispatcher threads (design §7.5).
+     * Requires a map created by a {@code CacheFactory}.
+     * <ul>
+     * <li>Events of one key of one cache are delivered in the order of the
+     *     writes, by one thread; different keys run in parallel on the
+     *     factory's {@link FactoryConfig#eventThreads()} threads.</li>
+     * <li>The writer only enqueues; it never waits for the listener. When
+     *     the queue is full the event is rejected, and
+     *     {@link MapListener#rejectItem} is called with it on the writing
+     *     thread instead (decision D8).</li>
+     * <li>{@code entriesCleared} is called on the clearing thread and is not
+     *     ordered with events still queued; {@code cacheDestroyed} comes after
+     *     the cache's queued events (up to 5 s).</li>
+     * <li>Events queued before a listener is removed may still be delivered
+     *     after the removal.</li>
+     * </ul>
+     * Use it for slow listeners (I/O, logging); for cheap ones
+     * {@link #SYNC_AFTER_LOCK} is faster.
      */
     ASYNC
 }

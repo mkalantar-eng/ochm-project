@@ -14,9 +14,11 @@ import java.util.regex.Pattern;
  * but as an object, so tests and subsystems can each have their own.
  *
  * <p>Threads belong to the factory, never to a cache: one optional
- * timekeeper thread (design §12.1) serves every cache of the factory.
- * It starts on the first TTL write in any of them and stops on
- * {@link #close()}.
+ * timekeeper thread (design §12.1) serves every cache of the factory and
+ * starts on the first TTL write in any of them; a fixed set of event
+ * dispatcher threads ({@link FactoryConfig#eventThreads()}, design §7.5)
+ * delivers {@link Delivery#ASYNC} events of every cache and starts on the
+ * first such registration. All stop on {@link #close()}.
  */
 public final class CacheFactory implements AutoCloseable {
 
@@ -48,7 +50,11 @@ public final class CacheFactory implements AutoCloseable {
     private final long origin;
     private final TickClock clock;          // null when the timekeeper is OFF
     private final int callerDrainLag;
-    private final CacheHooks hooks = this::wheelCreated;
+    private final CacheHooks hooks = new CacheHooks() {
+        @Override public void wheelCreated(ConcurrentHashMap<?,?> map) { CacheFactory.this.wheelCreated(map); }
+        @Override public EventDispatcher eventDispatcher() { return CacheFactory.this.eventDispatcher(); }
+    };
+    private final java.util.concurrent.atomic.AtomicInteger cacheCount = new java.util.concurrent.atomic.AtomicInteger();
     private final java.util.concurrent.ConcurrentHashMap<String, CacheImpl<?,?>> caches =
         new java.util.concurrent.ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<Scheme> schemes = new CopyOnWriteArrayList<>();
@@ -57,6 +63,7 @@ public final class CacheFactory implements AutoCloseable {
     private final Object lifecycle = new Object();
     private volatile boolean closed;
     private Thread timekeeper;              // guarded by lifecycle
+    private EventDispatcher dispatcher;     // guarded by lifecycle; created on first ASYNC registration
     // timekeeper state; touched only by the timekeeper thread or runTimekeeper()
     private int lastCleanupTick;
     private boolean workLeft;
@@ -104,7 +111,8 @@ public final class CacheFactory implements AutoCloseable {
         if (closed)
             throw new IllegalStateException("CacheFactory '" + config.name() + "' is closed");
         CacheImpl<K,V> c = (CacheImpl<K,V>)caches.computeIfAbsent(name, n ->
-            new CacheImpl<K,V>(n, this, cfg, ticker, origin, clock, hooks, callerDrainLag));
+            new CacheImpl<K,V>(n, this, cfg, ticker, origin, clock, hooks, callerDrainLag,
+                               cacheCount.incrementAndGet() * 0x61C88647));
         if (strict && !c.config().equals(cfg))
             throw new IllegalStateException("cache '" + name + "' exists with a different configuration: "
                                             + c.config());
@@ -159,25 +167,50 @@ public final class CacheFactory implements AutoCloseable {
     public void destroyCache(String name) {
         CacheImpl<?,?> c = caches.remove(name);
         if (c != null)
-            destroy(c);
+            destroy(c, false);
+    }
+
+    /**
+     * Removes the cache immediately: like {@link #destroyCache}, but
+     * events still queued for its {@link Delivery#ASYNC} listeners are
+     * discarded instead of delivered, and the call never waits for them.
+     * Listeners get {@code cacheDestroyed} at once, on this thread. A
+     * listener call already running on another thread is not interrupted
+     * and may finish after this returns. Does nothing if absent.
+     */
+    public void destroyCacheNow(String name) {
+        CacheImpl<?,?> c = caches.remove(name);
+        if (c != null)
+            destroy(c, true);
     }
 
     private void destroy(CacheImpl<?,?> c) {
-        caches.remove(c.name(), c);
-        timed.remove(c);
-        c.markDestroyed();
+        destroy(c, false);
     }
 
-    /** Destroys every cache and stops the factory's threads. Idempotent. */
+    private void destroy(CacheImpl<?,?> c, boolean now) {
+        caches.remove(c.name(), c);
+        timed.remove(c);
+        c.markDestroyed(now);
+    }
+
+    /**
+     * Destroys every cache and stops the factory's threads. Events already
+     * queued for {@link Delivery#ASYNC} listeners are delivered first
+     * (each destroyed cache waits up to 5 s for its queued events).
+     * Idempotent.
+     */
     @Override
     public void close() {
         Thread t;
+        EventDispatcher d;
         synchronized (lifecycle) {
             if (closed)
                 return;
             closed = true;
             t = timekeeper;
             timekeeper = null;
+            d = dispatcher;
         }
         if (t != null) {
             LockSupport.unpark(t);
@@ -190,6 +223,34 @@ public final class CacheFactory implements AutoCloseable {
         List<CacheImpl<?,?>> all = new ArrayList<>(caches.values());
         for (CacheImpl<?,?> c : all)
             destroy(c);
+        if (d != null)
+            d.shutdown(5_000_000_000L);
+    }
+
+    /**
+     * Waits until every event queued for {@link Delivery#ASYNC} listeners
+     * before this call has been delivered. Returns true at once if no such
+     * listener was ever registered, or when called from a dispatcher thread.
+     *
+     * @return false if the timeout elapsed first
+     */
+    public boolean flushEvents(java.time.Duration timeout) {
+        EventDispatcher d;
+        synchronized (lifecycle) {
+            d = dispatcher;
+        }
+        return d == null || d.flush(timeout.toNanos());
+    }
+
+    private EventDispatcher eventDispatcher() {
+        synchronized (lifecycle) {
+            if (closed)
+                return null;
+            if (dispatcher == null)
+                dispatcher = new EventDispatcher(config.name(), config.eventThreads(),
+                                                 config.eventQueueCapacity());
+            return dispatcher.ensureStarted() ? dispatcher : null;
+        }
     }
 
     public boolean isClosed() {

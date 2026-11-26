@@ -31,24 +31,46 @@ final class ListenerSupport {
 
     final Registration[] all;
     final Map<Object, Registration[]> byKey;
-    /** Some registration is delivered under the bin lock (modes A and D). */
+    /** Some registration needs the under-lock hook (modes A and D). */
     final boolean hasLocked;
     /** Some registration is delivered after the bin lock (mode B). */
     final boolean hasAfter;
+    /** Some registration is delivered under the bin lock (mode A). */
+    final boolean hasUnderLock;
+    /** Some registration is delivered by the factory's dispatchers (mode D). */
+    final boolean hasAsync;
 
     private ListenerSupport(Registration[] all, Map<Object, Registration[]> byKey) {
         this.all = all;
         this.byKey = byKey;
-        boolean locked = false, after = false;
+        boolean under = false, after = false, async = false;
         for (Registration r : all) {
-            if (r.delivery == Delivery.SYNC_AFTER_LOCK) after = true; else locked = true;
+            switch (r.delivery) {
+                case SYNC_AFTER_LOCK -> after = true;
+                case SYNC_UNDER_LOCK -> under = true;
+                case ASYNC -> async = true;
+            }
         }
         for (Registration[] rs : byKey.values())
             for (Registration r : rs) {
-                if (r.delivery == Delivery.SYNC_AFTER_LOCK) after = true; else locked = true;
+                switch (r.delivery) {
+                    case SYNC_AFTER_LOCK -> after = true;
+                    case SYNC_UNDER_LOCK -> under = true;
+                    case ASYNC -> async = true;
+                }
             }
-        this.hasLocked = locked;
+        this.hasLocked = under || async;
         this.hasAfter = after;
+        this.hasUnderLock = under;
+        this.hasAsync = async;
+    }
+
+    /** True if some registration in regs uses the given mode. */
+    static boolean any(Registration[] regs, Delivery mode) {
+        for (Registration r : regs)
+            if (r.delivery == mode)
+                return true;
+        return false;
     }
 
     boolean isEmpty() {
@@ -140,6 +162,18 @@ final class ListenerSupport {
             }
         } catch (RuntimeException ex) {
             LOG.log(System.Logger.Level.WARNING, "MapListener " + l + " failed on " + e, ex);
+        }
+    }
+
+    /** Tells a mode-D registration that event e was rejected (decision D8). */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    static void reject(Registration r, MapEvent<?,?> std) {
+        MapEvent e = r.lite ? std.lite() : std;
+        MapListener l = r.listener;
+        try {
+            l.rejectItem(e);
+        } catch (RuntimeException ex) {
+            LOG.log(System.Logger.Level.WARNING, "MapListener " + l + " failed in rejectItem for " + e, ex);
         }
     }
 

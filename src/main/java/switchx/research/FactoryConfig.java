@@ -29,6 +29,8 @@ public final class FactoryConfig {
     private final Duration clockInterval;
     private final boolean callerFallback;
     private final CacheConfig<?,?> defaultCacheConfig;
+    private final int eventThreads;
+    private final int eventQueueCapacity;
 
     private FactoryConfig(Builder b) {
         this.name = b.name;
@@ -37,6 +39,8 @@ public final class FactoryConfig {
         this.clockInterval = b.clockInterval;
         this.callerFallback = b.callerFallback;
         this.defaultCacheConfig = b.defaultCacheConfig;
+        this.eventThreads = b.eventThreads;
+        this.eventQueueCapacity = b.eventQueueCapacity;
     }
 
     public static Builder builder() { return new Builder(); }
@@ -53,6 +57,20 @@ public final class FactoryConfig {
     public boolean callerFallback() { return callerFallback; }
     /** Configuration of caches that match no scheme. */
     public CacheConfig<?,?> defaultCacheConfig() { return defaultCacheConfig; }
+    /**
+     * Mode-D dispatcher threads, shared by all caches of the factory and
+     * started on the first {@link Delivery#ASYNC} registration (design §7.5).
+     * Default {@code min(4, max(1, NCPU/2))}.
+     */
+    public int eventThreads() { return eventThreads; }
+    /**
+     * Capacity of each dispatcher thread's queue, in writes (a write that
+     * reports an expired entry and its own change uses one slot); rounded
+     * up to a power of two. When a queue is full, events are rejected and
+     * reported through {@link MapListener#rejectItem} (decision D8).
+     * Default 8192.
+     */
+    public int eventQueueCapacity() { return eventQueueCapacity; }
 
     public static final class Builder {
         private String name = "cache-factory";
@@ -61,6 +79,8 @@ public final class FactoryConfig {
         private Duration clockInterval = Duration.ofNanos(1L << (ConcurrentHashMap.TICK_SHIFT - 3));
         private boolean callerFallback = true;
         private CacheConfig<?,?> defaultCacheConfig = CacheConfig.defaults();
+        private int eventThreads = Math.min(4, Math.max(1, Runtime.getRuntime().availableProcessors() / 2));
+        private int eventQueueCapacity = 8192;
 
         private Builder() {}
 
@@ -79,6 +99,20 @@ public final class FactoryConfig {
 
         public Builder defaultCacheConfig(CacheConfig<?,?> c) {
             this.defaultCacheConfig = Objects.requireNonNull(c);
+            return this;
+        }
+
+        public Builder eventThreads(int n) {
+            if (n < 1 || n > 256)
+                throw new IllegalArgumentException("eventThreads must be in [1, 256]: " + n);
+            this.eventThreads = n;
+            return this;
+        }
+
+        public Builder eventQueueCapacity(int n) {
+            if (n < 1 || n > (1 << 30))
+                throw new IllegalArgumentException("eventQueueCapacity must be in [1, 2^30]: " + n);
+            this.eventQueueCapacity = n;
             return this;
         }
 

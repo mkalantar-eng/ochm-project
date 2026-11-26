@@ -65,7 +65,7 @@ class FactoryTest {
         assertEquals(Set.of("a", "b"), f.cacheNames());
         assertEquals("a", a.name());
         assertSame(f, a.factory());
-        assertEquals(new CacheStats("a", 1, new ExpiryStats(0, 0, 0)), a.stats());
+        assertEquals(new CacheStats("a", 1, new ExpiryStats(0, 0, 0), 0), a.stats());
     }
 
     @Test
