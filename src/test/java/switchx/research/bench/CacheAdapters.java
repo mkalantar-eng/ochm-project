@@ -163,8 +163,11 @@ final class CacheAdapters {
     }
 
     private static TtlCache ocmCache(Ttl ttl, String listener, int capacity, LongAdder events) {
-        CacheFactory f = CacheFactory.create(FactoryConfig.builder().name("bench")
-            .eventQueueCapacity(1 << 16).build());
+        // -Dbench.eventThreads=N overrides the factory default (profiling mode D)
+        FactoryConfig.Builder fb = FactoryConfig.builder().name("bench").eventQueueCapacity(1 << 16);
+        Integer et = Integer.getInteger("bench.eventThreads");
+        if (et != null) fb.eventThreads(et);
+        CacheFactory f = CacheFactory.create(fb.build());
         CacheConfig<Integer,Integer> cfg = CacheConfig.<Integer,Integer>builder()
             .initialCapacity(capacity)
             .defaultTtl(ttl.hasDefault() ? ttl.defaultTtl() : ObservableConcurrentHashMap.EXPIRY_NEVER)

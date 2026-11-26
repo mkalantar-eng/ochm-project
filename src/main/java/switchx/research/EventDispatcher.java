@@ -19,7 +19,14 @@ import java.util.concurrent.locks.LockSupport;
 final class EventDispatcher {
 
     private static final System.Logger LOG = System.getLogger(EventDispatcher.class.getName());
+    /*
+     * Idle strategy: spin, then yield, then park. Parking is expensive (an
+     * unpark is a futex wake on the writer's thread; in a VM, an IPI), so
+     * a lane parks only after ~16 yields without work. On a busy machine
+     * the yields hand the CPU to writers.
+     */
     private static final int SPINS = 64;
+    private static final int YIELDS = 16;
     /** Backstop for a missed wake-up (should not happen); bounds delivery delay. */
     private static final long PARK_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
 
@@ -29,18 +36,31 @@ final class EventDispatcher {
      * the consumer-side fields sit on separate cache lines.
      */
     abstract static class LanePad0 { long p00, p01, p02, p03, p04, p05, p06, p07; }
-    abstract static class LaneProducer extends LanePad0 { volatile long producerIndex; }
+    abstract static class LaneProducer extends LanePad0 {
+        volatile long producerIndex;
+        /**
+         * Producers' cached bound: offers below it need not read
+         * consumerIndex (a line the consumer writes per item). Never above
+         * the true bound, since consumerIndex only grows.
+         */
+        volatile long producerLimit;
+    }
     abstract static class LanePad1 extends LaneProducer { long p10, p11, p12, p13, p14, p15, p16, p17; }
     abstract static class LaneConsumer extends LanePad1 {
         volatile long consumerIndex;
         /** Items delivered (consumerIndex counts items taken); read by flush. */
         volatile long deliveredIndex;
-        volatile boolean parked;
     }
     abstract static class LanePad2 extends LaneConsumer { long p20, p21, p22, p23, p24, p25, p26, p27; }
+    /**
+     * On its own line: every write reads it (wake), so it must not share
+     * the line the consumer writes per item.
+     */
+    abstract static class LaneParked extends LanePad2 { volatile boolean parked; }
+    abstract static class LanePad3 extends LaneParked { long p30, p31, p32, p33, p34, p35, p36, p37; }
 
     /** One lane: a bounded MPSC array queue drained by one thread. */
-    static final class Lane extends LanePad2 {
+    static final class Lane extends LanePad3 {
         final Object[] buffer;
         final int mask;
         Thread thread;
@@ -48,16 +68,20 @@ final class EventDispatcher {
         Lane(int capacity) {
             buffer = new Object[capacity];
             mask = capacity - 1;
+            producerLimit = capacity;
         }
 
         /** Multi-producer offer: one CAS; false if the lane is full. */
         boolean offer(Object item) {
-            final int cap = mask + 1;
-            long p;
+            long limit = producerLimit, p;
             do {
                 p = producerIndex;
-                if (p - consumerIndex >= cap)
-                    return false;
+                if (p >= limit) {           // looks full: refresh from consumerIndex
+                    limit = consumerIndex + mask + 1;
+                    if (p >= limit)
+                        return false;
+                    producerLimit = limit;
+                }
             } while (!PRODUCER.compareAndSet(this, p, p + 1));
             SLOT.setRelease(buffer, (int) p & mask, item);
             return true;
@@ -84,18 +108,22 @@ final class EventDispatcher {
             return consumerIndex == producerIndex;
         }
 
-        private static final VarHandle PRODUCER, CONSUMER, SLOT;
+        private static final VarHandle PRODUCER, CONSUMER, SLOT, PARKED_, DELIVERED_;
         static {
             try {
                 MethodHandles.Lookup l = MethodHandles.lookup();
                 PRODUCER = l.findVarHandle(LaneProducer.class, "producerIndex", long.class);
                 CONSUMER = l.findVarHandle(LaneConsumer.class, "consumerIndex", long.class);
                 SLOT = MethodHandles.arrayElementVarHandle(Object[].class);
+                PARKED_ = l.findVarHandle(LaneParked.class, "parked", boolean.class);
+                DELIVERED_ = l.findVarHandle(LaneConsumer.class, "deliveredIndex", long.class);
             } catch (ReflectiveOperationException e) {
                 throw new ExceptionInInitializerError(e);
             }
         }
     }
+
+    private static final VarHandle PARKED = Lane.PARKED_, DELIVERED = Lane.DELIVERED_;
 
     private final String name;
     private final Lane[] lanes;
@@ -159,8 +187,10 @@ final class EventDispatcher {
     /** Wakes the lane's thread if it parked; cheap when it is busy. */
     void wake(int lane) {
         Lane l = lanes[lane];
-        if (l.parked)
+        // only the waker that clears the flag unparks: one unpark per park
+        if (l.parked && PARKED.compareAndSet(l, true, false)) {
             LockSupport.unpark(l.thread);
+        }
     }
 
     /** True if the calling thread is one of this dispatcher's threads. */
@@ -246,13 +276,17 @@ final class EventDispatcher {
                 } catch (Throwable ex) {         // never let the lane die
                     LOG.log(System.Logger.Level.ERROR, "event delivery failed", ex);
                 }
-                lane.deliveredIndex = lane.consumerIndex;
+                DELIVERED.setRelease(lane, lane.consumerIndex);   // no full fence per item
                 continue;
             }
             if (stopping)
                 return;                          // empty and stopping: queued work is done
             if (++idle < SPINS) {
                 Thread.onSpinWait();
+                continue;
+            }
+            if (idle < SPINS + YIELDS) {
+                Thread.yield();
                 continue;
             }
             // Dekker with offer()+wake(): set parked, then re-check the queue;

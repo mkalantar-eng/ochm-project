@@ -1,0 +1,6 @@
+==== Cache comparison  (JVM: 25.0.5.1+2-LTS, CPUs: 4) ====
+Legend: ops/us, HIGHER is better; ± = 99.9% error; (x) = ratio to ours (ocm, or ocmCache where the row has no ocm): > 1.00 = faster than ours, < 1.00 = slower
+benchmark                        mode        t                    jdk                    ocm               ocmCache               caffeine              coherence
+Listener.putRemove               async       1                      -                      -      1.94 ± 0.36 (1.00)      3.61 ± 0.55 (1.86)                      -
+Listener.putRemove_4t            async       4                      -                      -      5.67 ± 0.61 (1.00)     11.58 ±12.68 (2.04)                      -
+Listener.putUpdate_4t            async       4                      -                      -     11.91 ± 1.70 (1.00)     17.59 ± 2.49 (1.48)                      -

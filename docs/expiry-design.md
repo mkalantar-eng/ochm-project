@@ -899,6 +899,39 @@ Findings:
 
 Ours adds a flat 8 B per entry; Caffeine adds 40 B and Coherence 79–81 B once expiry is used.
 
+### 10.9 Mode D profiled against Caffeine's async listener (2026-11-26)
+
+**What the data showed:**
+- **Allocation is not the difference:** 248 B/op for ours against 224 B/op for Caffeine on `putRemove` (`-prof gc`).
+- **Per delivered event, the 1-writer case was already level** with Caffeine: 3.9 M events/s against 3.6 M. The gap came from our 2 events per `putRemove` (insert + delete) against Caffeine's 1 (removals only).
+- **Unpark storms.** Temporary counters in the dispatcher showed writers calling `LockSupport.unpark` 7–25× more often than lanes actually parked: 0.51 unparks per event with 1 writer.
+  - `parked` stays true from the unpark until the woken thread runs, and every write in that window unparked again.
+  - Each unpark is a futex wake on the writer's thread. This machine is a VMware guest, where a wake means an inter-processor interrupt (usually a VM exit), so each one is especially expensive.
+  - The effect feeds itself: slow writers leave lanes idle, idle lanes park, and the next writes pay more unparks.
+- **False sharing.** Every write read `parked` in `wake()`, and `parked` shared a cache line with `consumerIndex` and `deliveredIndex`, which the consumer writes per event. Every offer also read `consumerIndex` to check for space.
+- **More dispatcher threads made 1 writer slower** (1 thread: 3.8, 2: 3.0, 3: 0.8 ops/µs): more idle lanes, more parking.
+  - The cause is structural: lanes are fixed per key hash, to keep per-key order, so every lane wakes up.
+  - In Caffeine's pool, by contrast, one awake worker can drain all the work.
+
+**Changes (`EventDispatcher`):**
+1. **One unpark per park:** `wake` unparks only if it wins a CAS of `parked` from true to false.
+2. **`parked` on its own padded cache line,** and producers cache the queue bound (`producerLimit`, as in JCTools). They read `consumerIndex` only when the lane looks full.
+3. **Idle strategy:** 64 spins, then 16 `Thread.yield()`, then park. On a busy machine the yields hand the CPU to writers. Parks dropped from about 180 000/s to about 500/s with 1 writer.
+4. **`deliveredIndex` written with a release store** instead of a volatile store, saving a full fence per event.
+
+**Result** (3 forks; ops/µs, HIGHER is better; events per op: ours / Caffeine):
+
+| Benchmark | before | after | Caffeine | events per op |
+|---|---|---|---|---|
+| putRemove, 1 writer | 1.97 | **3.92** | 3.75 | 2 / 1 |
+| putRemove, 4 writers | 6.77 | **8.02** | 11.53 | 2 / 1 |
+| putUpdate, 4 writers | 14.13 | **15.43** | 15.19 | 1 / 1 |
+
+**What is left:**
+- At equal events per op, mode D now matches Caffeine; per delivered event it is ahead (8 M/s against 3.7 M/s with 1 writer).
+- The remaining `putRemove_4t` gap is the second event, plus CPU saturation: 4 writers and 2 dispatchers on 4 vCPUs. There, our bounded queues reject 5–15 % of events (counted, and reported through `rejectItem`, D8), while Caffeine's unbounded `commonPool` queue absorbs them.
+- The default `eventThreads = min(4, NCPU/2)` (2 here) measured best; 4 threads with 4 writers collapsed (8 busy threads on 4 vCPUs).
+
 ## 11. `CacheFactory`: several independent caches in one application
 
 Modelled on Coherence's `CacheFactory.getCache(name)` and its cache-config name mapping. The factory is an **object, not only a static singleton**, so tests and separate subsystems can each have their own.
@@ -1089,10 +1122,10 @@ So the rule for every decision was: **if a feature would make reads lock, make w
 | Read of an entry with a TTL (factory cache, ops/µs, higher is better) | **~100** | 13–21 | 11 |
 | Inserts with expiry, unthrottled (M/s, higher is better) | **8.3–9.6** | 2.9–4.2 | 1.8–2.2 |
 | Extra memory per entry with expiry (bytes, lower is better) | **+8** | +40 | +79 |
-| Background listener (ops/µs, higher is better) | 6.8–14.1 | **14.1–19.8** | n/a |
+| Background listener (ops/µs, higher is better; §10.9) | 3.9–15.4 | 3.8–15.2 | n/a |
 
 **Where we are behind, and what is left to do:**
-- **Background (mode D) listeners:** 1.4–2.1× slower than Caffeine's.
+- **Background (mode D) listeners:** now level with Caffeine's at equal events per write. They are still 1.4× behind on put+remove with 4 writers (we send 2 events, Caffeine 1), and they reject events when writers saturate the CPU (§10.9).
 - **`putIfAbsent`/`computeIfAbsent` on an existing key:** Caffeine first checks without locking. We could copy that.
 - **One iteration benchmark** (`reduceValuesSequential` on small maps): 28 % slower than the JDK map, cause unknown.
 - **Standalone maps** read the system clock on each timed read, so they are only as fast as Caffeine there.

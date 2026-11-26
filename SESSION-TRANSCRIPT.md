@@ -944,13 +944,45 @@ Main long-run findings (§10.8):
   - what was left out on purpose, and why.
 - **Committed everything from §38 and §39** (one commit): index-compaction fix and tests, four-implementation standard suite, legends, runner pattern fix, long-run results, design doc and transcript.
 
+## 40. Mode D profiled against Caffeine's async listener
+
+*"profile mode D against Caffeine's async listener"*
+
+No async-profiler or perf on the machine; I used JMH `-prof gc`, JFR (1 ms sampling), temporary park/unpark counters in `EventDispatcher`, and a small timing program (removed afterwards). Details: design §10.9.
+
+**Findings:**
+- **Allocation:** no difference (248 against 224 B/op).
+- **Events delivered:** the long-run logs showed the 1-writer case already level per delivered event (we send 2 events per `putRemove`, Caffeine 1). With 4 writers, our bounded queues rejected 4–6 %.
+- **Unpark storms:** 0.51 unparks per event with 1 writer, 7–25× more unparks than parks, because every write saw `parked` still set. The machine turned out to be a VMware guest, where each wake costs an inter-processor interrupt.
+- **False sharing:** `parked` shared a cache line with the consumer's per-event counters, and every offer read `consumerIndex`.
+- **Thread count:** more dispatcher threads made 1 writer slower (more idle lanes parking).
+
+**Fixes:**
+- one unpark per park (CAS on `parked`);
+- `parked` on its own cache line, plus a cached producer limit;
+- spin, then 16 yields, then park;
+- a release store for `deliveredIndex`.
+
+**Result** (3 forks, ops/µs, higher is better):
+- `putRemove`, 1 writer: 1.97 → 3.92 (Caffeine 3.75).
+- `putRemove`, 4 writers: 6.77 → 8.02 (Caffeine 11.53).
+- `putUpdate`, 4 writers: 14.13 → 15.43 (Caffeine 15.19).
+
+Level at equal events per op. The rest of the gap is our second event, and 5–15 % rejections when 4 writers saturate the 4 vCPUs (Caffeine's queue is unbounded).
+
+**Also:**
+- 83 tests pass; `AsyncEventTest` passed 3 runs in a row.
+- The benchmark adapter accepts `-Dbench.eventThreads=N`.
+- Results: `docs/bench-results/2026-11-26-mode-d-profile/`.
+- Committed.
+
 ---
 
 ## Appendix: open items at the end of the session
 
 - Steps 1 and 2 (§37) are committed. §38–39 (four-implementation standard suite, legends, long run, index compaction, plain-language summary) are committed.
 - From the long run (§38, design §10.8):
-  - profile mode D against Caffeine's async listener;
+  - ~~profile mode D against Caffeine's async listener~~ done (§40);
   - profile `reduceValuesSequential` at 1 K (−28 %);
   - add a lock-free pre-check for `putIfAbsent` and `computeIfAbsent` hits, as Caffeine does.
 - Review items not done (§32): 6 (precomputed per-key registration arrays), 8 (wheel in its own class).

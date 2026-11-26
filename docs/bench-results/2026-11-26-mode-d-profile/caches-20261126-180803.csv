@@ -1,0 +1,7 @@
+benchmark,mode,threads,impl,score,error,unit
+Listener.putRemove,async,1,ocmCache,3.9239380458203486,1.2036370703780803,ops/us
+Listener.putRemove,async,1,caffeine,3.749585276420594,0.27075387989254057,ops/us
+Listener.putRemove_4t,async,4,ocmCache,8.018848936051556,1.9088818979938336,ops/us
+Listener.putRemove_4t,async,4,caffeine,11.532284596028823,1.390740421468073,ops/us
+Listener.putUpdate_4t,async,4,ocmCache,15.425539333943352,1.2747745571804774,ops/us
+Listener.putUpdate_4t,async,4,caffeine,15.19413698341845,2.9850178039060458,ops/us
