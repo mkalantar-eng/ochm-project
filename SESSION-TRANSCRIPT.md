@@ -1,0 +1,822 @@
+# Session transcript: ConcurrentHashMap copy — benchmarking, padding fix, expiry, events and CacheFactory
+
+- **Session IDs:** `f4dee967-62a4-440e-bc90-35fde1994e27` (§1–21, 2026-11-23 – 2026-11-25); `97338bb7-cea8-4941-ab37-db5256b7378a` (§22–30, 2026-11-26)
+- **Dates:** 2026-11-23 – 2026-11-26
+- **Project:** `observable-map` (`switchx.research.ConcurrentHashMap`, a copy of the JDK 25 `java.util.concurrent.ConcurrentHashMap`, imported from tag `jdk-25.0.5.1-ga`)
+- **Environment:** Linux, 8 CPUs, JDK 25.0.5.0.3 at `/opt/java/jdk-25.0.5.0.3` (default `java`/`mvn` run on JDK 1.8), Maven 3.9.9, JMH 1.37. **From §22:** 4 CPUs, JDK 25 at `/usr/lib/jvm/java-25-openjdk` (the `/opt/java` JDK is gone), Maven 3.9.4, JUnit 6.1.3.
+
+User messages are quoted verbatim. Assistant replies are reproduced in full or near full; tool activity (commands run, files edited) is summarized in *italic notes*.
+
+Commits produced on branch `expiry-events` (from `perf-benchmarks`, nothing pushed), §22–30:
+
+```
+996c0ce Add mode D async event delivery and destroyCacheNow (phase 2 step 3)
+b7569be Add CacheFactory, named caches and the shared timekeeper (phase 2 step 2)
+a9c6947 Add map events: listeners, causes, delivery modes A/B, clear modes
+282f5c2 Add per-entry expiry core (phase 1) to the ConcurrentHashMap fork
+f2259e2 Upgrade deps.
+```
+
+Commits produced on branch `perf-benchmarks` (`master` left at `98c6952`, nothing pushed), §1–21:
+
+```
+7764dd9 Add --pollute benchmark option for fair JIT type profiles
+fc586c0 Pad CounterCell manually instead of relying on @Contended
+4d7760c Make ConcurrentHashMap copy build outside java.util.concurrent; add JMH benchmarks
+98c6952 Fix POM error
+f50397f Imported from jdk-25.0.5.1-ga tag
+```
+
+---
+
+## 1. Writing the performance tests
+
+> **User:** your modification for original ConcurrentHashMap are built successfully. now i want you to write performance tests to test this map against original unmodified jdk 25
+
+*Explored the project. Findings: the only source is `src/main/java/switchx/research/ConcurrentHashMap.java`; the uncommitted diff makes it compile outside `java.util.concurrent` (package-private `Helpers.mapEntryToString` inlined; `ThreadLocalRandom.getProbe/localInit/advanceProbe` replaced by `SharedSecrets.getJavaUtilConcurrentTLRAccess()`), and `pom.xml` pins versions and adds `--add-exports` for `java.base` internals. Default `java` is 1.8; JDK 25 found at `/opt/java/jdk-25.0.5.0.3`. Noted that `CounterCell` is annotated `@jdk.internal.vm.annotation.Contended` and `NCPU` is `@Stable`, both of which HotSpot only honours for boot/platform-loader classes.*
+
+*Built a JMH suite (25 benchmarks) in `src/test/java/switchx/research/bench/`, added `jmh-core` (test scope) and the JMH annotation processor (testCompile only) to `pom.xml`, wrote `CompareRunner` (runs both maps, then switchx again with `-XX:-RestrictContended`, prints a comparison table, writes CSV/JSON) and `bench.sh` (pins JDK 25). Fixed a JMH 1.37 issue where results were dropped from `Runner.run()`'s collection when benchmarks with different parameter sets were mixed, by giving all benchmarks the same `{impl, size}` params. Ran a smoke test.*
+
+**Assistant:**
+
+I've written a JMH benchmark suite that compares your modified `switchx.research.ConcurrentHashMap` with the unmodified `java.util.concurrent.ConcurrentHashMap` from JDK 25. It builds and runs, but I've only run very short smoke tests, not the full suite.
+
+**How to run it:**
+```
+./bench.sh                     # full suite, about 1 hour
+./bench.sh --quick             # about 15–20 minutes
+./bench.sh --quick WriteBenchmark -p size=1000 -prof gc   # other JMH options pass through
+```
+`bench.sh` uses `/opt/java/jdk-25.0.5.0.3` by default, because your default `java` and `mvn` are 1.8. Each run prints a side-by-side table: score ± error for each map and a delta column, where positive means switchx is faster. It also saves CSV and JSON under `target/jmh-results/`.
+
+**What's covered** (25 benchmarks in `src/test/java/switchx/research/bench/`):
+
+| Class | What it measures |
+|---|---|
+| `ReadBenchmark` | `get` for present and missing keys and `containsKey`, on 1 thread and on all 8, maps of 1K and 1M entries |
+| `WriteBenchmark` | remove-then-put (changes the size, so it goes through `addCount` and the probe code you replaced), plus overwriting an existing key and `putIfAbsent` on a present key |
+| `ComputeBenchmark` | `merge` on a few hot keys and on many keys, `computeIfAbsent` when the key exists and when it doesn't |
+| `PopulateBenchmark` | building a map from empty: with resizes, presized, and from parallel threads |
+| `IterationBenchmark` | iterators, `forEach`, `size()`, `reduceValuesToLong` sequential and parallel |
+| `MixedBenchmark` | readers and writers at the same time: 6/2, 2/6, and one thread calling `size()` while 7 write |
+
+Each forked JVM loads only one of the two maps, and both get identical JVM flags.
+
+**One thing that will skew the results.** `CounterCell` is marked `@Contended`. HotSpot only honours that annotation for JDK classes unless the JVM is started with `-XX:-RestrictContended`. In your copy the counter cells lose their padding and share cache lines between threads. The runner therefore runs your map a second time with that flag, as its own column, so you can see how much is padding and how much is your code changes. `--no-contended-variant` skips that run. The `@Stable` on `NCPU` is ignored too, but that should make almost no difference.
+
+**Early signal (smoke run, 2 × 300 ms iterations, size 1000, so only a rough indication):**
+- **Concurrent remove-then-put, 8 threads:** switchx was about 34% slower than the JDK map. With `-XX:-RestrictContended` it was about 12% faster.
+- **Read-heavy mixed workload:** the writer threads were about 27% slower.
+- **Reads and hot-key `merge`:** about the same for both.
+
+That points to the lost `CounterCell` padding as the main cost, not the `SharedSecrets` probe access. A full run is needed to confirm it.
+
+**Changes to your project:**
+- **`pom.xml`:** added `jmh-core` 1.37 as a test dependency, and the JMH annotation processor for test compilation only.
+- **`bench.sh`:** the launcher script, new.
+- **`CompareRunner`:** runs both passes and builds the comparison table. All benchmarks share the same `impl` and `size` parameters. JMH 1.37 dropped some results from its output when benchmarks with different parameters ran together, and this works around that.
+
+Nothing is committed.
+
+---
+
+## 2. Why the copy was 27% slower
+
+> **User:** i do not understand why the new impl. is 27% slower than the original one
+
+**Assistant:**
+
+Almost certainly the cause is not your code changes but false sharing between the size counters. The JVM treats your copy differently from the JDK class at the memory-layout level.
+
+**How CHM tracks its size**
+
+Every operation that changes the size (`put` of a new key, `remove`) calls `addCount()`. When there's no contention it does a CAS on a single `baseCount` field. Once threads start colliding there, it switches to an array of `CounterCell` objects, each holding one `volatile long value`. Each thread picks a cell using its `ThreadLocalRandom` probe, so different threads update different cells and don't conflict.
+
+**Why the copy loses that benefit**
+
+`CounterCell` is declared like this:
+```java
+@jdk.internal.vm.annotation.Contended static final class CounterCell { volatile long value; ... }
+```
+`@Contended` tells HotSpot to pad the object with about 128 bytes, so each cell sits on its own CPU cache line. HotSpot only applies that padding to JDK classes loaded by the boot or platform class loader. For any other class, like `switchx.research.ConcurrentHashMap` loaded from your classpath, it silently ignores the annotation unless the JVM runs with `-XX:-RestrictContended`.
+
+Without the padding, a `CounterCell` is about 24 bytes. The cells are allocated one after another, so two or three of them end up on the same 64-byte cache line. Thread A updates cell 0 and thread B updates cell 1. Logically they don't conflict, but physically they share a cache line, so every CAS by one core invalidates that line on the other cores. The line keeps bouncing between cores ("cache-line ping-pong"), and every size-changing write pays for that.
+
+**How the measurements fit this**
+
+| Benchmark | Touches `addCount`? | switchx vs jdk |
+|---|---|---|
+| `get` (readers in mixed workload) | no | about the same |
+| `merge` on existing hot keys | no (size doesn't change) | about the same |
+| remove + put, 8 threads | yes | **−34%** |
+| writers in read-heavy mix (the 27%) | yes | **−27%** |
+| same two, run with `-XX:-RestrictContended` | yes | **+12% / +19%** |
+
+The slowdown shows up only on paths that change the size. It disappears when the only thing that changes is the padding being turned back on. Your actual code changes, the inlined `Helpers` and the `SharedSecrets` probe access, would cost the same with or without that flag, so they aren't the cause. The JIT inlines the probe call through the `static final` field down to roughly the same field read the JDK does.
+
+These are smoke-run numbers (2 × 300 ms iterations), so the exact percentages are rough. A full run, `./bench.sh WriteBenchmark MixedBenchmark`, would firm them up.
+
+**Ways to fix it**
+1. **Run with `-XX:-RestrictContended`.** No code change, but every deployment needs the flag, and it enables `@Contended` for all classes.
+2. **Pad `CounterCell` by hand, through class inheritance** (the technique the Disruptor and JCTools use):
+   ```java
+   abstract static class CounterCellPadL { long p00,p01,p02,p03,p04,p05,p06,p07,p08,p09,p10,p11,p12,p13,p14,p15; }
+   abstract static class CounterCellValue extends CounterCellPadL { volatile long value; }
+   static final class CounterCell extends CounterCellValue { long q00,q01,q02,q03,q04,q05,q06,q07,q08,q09,q10,q11,q12,q13,q14,q15; }
+   ```
+   HotSpot lays out superclass fields before subclass fields, so this padding stays in place, unlike padding fields declared in one class, which the JVM may reorder. The `CELLVALUE` offset lookup must then point at the field in `CounterCellValue`.
+
+I'd go with option 2: it removes the dependency on a JVM flag, and the benchmarks can confirm it matches the JDK map. Want me to implement it and run the write and mixed benchmarks?
+
+---
+
+## 3. Commit, apply the padding fix, benchmark
+
+> **User:** first commit current changes then apply option 2 and run benchmarks without committing anything
+
+*Created branch `perf-benchmarks` (was on `master`) and committed `4d7760c`. Replaced the `@Contended` `CounterCell` with the three-class hierarchy `CounterCellPadding` → `CounterCellValue` → `CounterCell` and changed `CELLVALUE` to `U.objectFieldOffset(CounterCellValue.class, "value")`. Verified the layout with a small `Unsafe` program: leading padding at offsets 16–144, `value` at 144, trailing padding 152–280 — 128 bytes on each side. Started the full suite in the background.*
+
+**Assistant:**
+
+I've committed your earlier changes, added manual padding to `CounterCell`, and started the full benchmark suite. The results aren't in yet; the run takes about an hour, and I'll be notified when it finishes.
+
+**1. Commit:** `4d7760c` is on a new branch, `perf-benchmarks`, because you were on `master`. It contains your `ConcurrentHashMap` changes, the `pom.xml` changes and the benchmark suite. `master` is unchanged and nothing was pushed.
+
+**2. Manual padding (not committed)** in `src/main/java/switchx/research/ConcurrentHashMap.java`:
+- `CounterCell` now inherits from `CounterCellValue`, which holds `volatile long value` and inherits from `CounterCellPadding`. 128 bytes of padding sit before `value` and 128 bytes after it, the same width `@Contended` uses.
+- I removed the `@Contended` annotation and added a comment explaining why the padding exists.
+- `CELLVALUE` now reads the field offset from `CounterCellValue.class`, since the field is declared there.
+- I checked the layout the JVM actually produced: `value` is at offset 144, with 128 bytes of padding on each side.
+
+**3. Benchmarks:** the full suite is running in the background. The table will have three columns:
+- the JDK map;
+- switchx with the manual padding, which should now be close to the JDK on `putRemoveConcurrent` and the mixed-workload writers, where it was 27–34% slower before;
+- switchx with `-XX:-RestrictContended`, which should now roughly match the second column, since the manual padding should do the same job as the annotation.
+
+When it finishes I'll send you the comparison table.
+
+---
+
+## 4. Progress check
+
+> **User:** how is the benchmark progressing?
+
+*Checked the log: 75 of 138 runs done after 27 minutes, no errors; extracted the already-finished write and mixed results.*
+
+**Assistant:**
+
+The run is on track with no errors. It has been going 27 minutes and has finished 75 of 138 benchmark runs. The first pass (JDK vs switchx) is 82% done, with JMH estimating about 6 minutes left. After that comes the `-XX:-RestrictContended` pass, about 15 minutes, so the final table should be ready in roughly 20 minutes.
+
+From the early results, the padding fix has removed the slowdown. These are full-length measurements (2 forks × 5 iterations).
+
+| Benchmark (8 threads unless noted) | size | jdk (ops/µs) | switchx, padded (ops/µs) | delta |
+|---|---|---|---|---|
+| **`putRemoveConcurrent`** | 1K | 46.5 ± 0.5 | 50.6 ± 0.3 | **+9%** (was −34% before padding) |
+| | 1M | 25.9 ± 0.6 | 26.8 ± 1.1 | ~ same |
+| `putRemove` (1 thread) | 1K | 18.9 | 20.1 | +6% |
+| | 1M | 8.2 | 7.9 | −4% (borderline) |
+| `writeHeavy` (2 readers / 6 writers) | 1K | 132.4 | 136.6 | +3% |
+| | 1M | 33.7 | 34.6 | ~ same |
+| `readHeavy` (6 readers / 2 writers) | 1K | 390 | 402 ± 55 | ~ same |
+| `sizeWhileWriting` | both | ≈ 47.6 / 50 | ≈ 47.6 / 49.7 | same |
+| `putOverwriteConcurrent` | 1K | 79.5 | 87.1 | +10% |
+| `putIfAbsentHitConcurrent` | 1K | 347 | 510 | **+47%** |
+
+On the size-changing paths that were 27–34% slower, switchx with manual padding now matches or slightly beats the JDK map. That fits the explanation: the regression was false sharing between counter cells, not your code changes.
+
+The +47% on `putIfAbsentHitConcurrent` doesn't come from the padding fix, because that path never touches the counter cells. It's probably a difference in how the JIT compiles the copy compared with the JDK class, not a real algorithmic gain. I'll look at it once the run finishes, and won't read much into it until then.
+
+---
+
+## 5. Full results after the padding fix
+
+*Background run completed (exit 0). Results: `target/jmh-results/comparison-20261123-135217.csv`.*
+
+**Assistant:**
+
+The full run has finished. With the manual padding, your map now performs about the same as the JDK's ConcurrentHashMap, and the 27–34% slowdown on concurrent writes is gone. The padding change is still uncommitted, as you asked.
+
+**Before and after padding** (size 1000, 8 threads, operations per microsecond):
+
+| Benchmark | jdk | switchx before padding (smoke run) | switchx with padding | switchx with JVM flag |
+|---|---|---|---|---|
+| `putRemoveConcurrent` | 46.5 | −34% | 50.6 (**+8.8%**) | 50.5 (+8.5%) |
+| `readHeavy` writers | 14.2 | −27% | 14.7 (+3%, within noise) | 15.0 (+6%, within noise) |
+| `writeHeavy` writers | 36.0 | — | 38.2 (+6.2%) | 38.3 (+6.3%) |
+
+"With JVM flag" is the third column of the run: switchx run with `-XX:-RestrictContended`, so the JVM applies its own padding. The manual padding and the flag give the same numbers on these paths.
+
+**The rest of the suite** (58 rows, 2 forks × 5 iterations each):
+- **Reads, `get`/`containsKey`, `compute`/`merge`, mixed workloads, `size()`, parallel reduce:** the same as the JDK; almost every difference is within the error margin.
+- **Some write paths look faster in your copy:** `putIfAbsentHitConcurrent` is +47% at size 1K and +9% at 1M, `putOverwriteConcurrent` is +10%, and `populate` at size 10K is +11%.
+- **Iterating 1M entries is 3–6% slower** in both switchx columns. That's small, and it could be JIT luck between runs.
+
+**I wouldn't call the copy faster.** Those gains are on paths that never touch the counter cells. My best guess, which I haven't verified, is profile pollution. The JDK itself uses `java.util.concurrent.ConcurrentHashMap` internally with many different key types, so the `key.hashCode()`/`equals()` calls inside its `putVal` see many classes and the JIT can't inline them. Your copy only ever sees `Integer` keys in the benchmark, so the JIT can inline those calls. In a real application with several key types, that advantage would probably shrink or disappear.
+
+To test it, I could run `-prof perfasm`, or warm both maps up with mixed key types before measuring.
+
+---
+
+## 6. Why `putIfAbsentHitConcurrent` was 47% faster
+
+> **User:** why is putIfAbsentHitConcurrent 47% faster?
+
+*Inspected `putVal`'s lock-free fast path, then ran the benchmark once per map with `-XX:+UnlockDiagnosticVMOptions -XX:+PrintInlining` and compared how C2 compiled `key.hashCode()` at bytecode index 17 of `putVal`.*
+
+**Assistant:**
+
+The JIT logs show the cause: the JDK's `putVal` treats `key.hashCode()` as a full virtual call, while your copy inlines it. Your code is no faster; the difference is in what the JIT knows about each class.
+
+**What the inlining logs show for `key.hashCode()` in `putVal`:**
+
+| Map | JIT decision |
+|---|---|
+| switchx | `java.lang.Integer::hashCode inline (hot) … TypeProfile (116873/116873 counts) = java/lang/Integer` |
+| jdk | `java.lang.Object::hashCode (intrinsic, virtual)` / `failed to inline: no static binding` |
+
+**Why the two differ:**
+- **How the JIT decides.** HotSpot records which key classes actually reach each call site. If only one class ever shows up, C2 inlines that class's method behind a cheap type check. If too many classes show up, the call site is "megamorphic" and C2 falls back to a full virtual call.
+- **The JDK map is shared.** `java.util.concurrent.ConcurrentHashMap` is used throughout the JDK and by JMH: class loading, string interning, `MethodType` caches, and so on. Before the benchmark even starts, its `putVal` has seen keys of many types, so its `key.hashCode()` call site is already megamorphic.
+- **Your copy is private.** Only the benchmark uses it, so its `putVal` has only ever seen `Integer` keys, and `Integer.hashCode()` becomes a single inlined field read.
+
+**Why it amounts to 47% here:** in `putIfAbsentHitConcurrent` every call takes the lock-free fast path: hash the key, read one table slot, compare by identity, return. The whole operation costs about 16–23 ns per thread, so removing the virtual call is a large share of it. The same `putVal` path explains the smaller gains in `putOverwriteConcurrent` (+10%) and `populate` (+11%). Operations that take locks or touch counter cells do more work, so the gain is diluted there.
+
+**What it means:** this is an artifact of the benchmark setup and not a real improvement. In a real application your map would be used with several key types, its `putVal` would become megamorphic too, and the advantage would disappear. If an application used your map only ever with one key type, the advantage would be real there, but that comes from the map being private, not from your code changes.
+
+I can confirm this directly by feeding your map a few other key types (`String`, `Long`, …) during setup, so both maps start from similarly mixed profiles. If I'm right, the +47% should drop to roughly zero. Want me to add that as a benchmark option and run it?
+
+---
+
+## 7. Confirming it with profile pollution
+
+> **User:** yes
+
+*Added `Maps.pollute()` (runs 200K rounds of `put`/`putIfAbsent`/`get`/`containsKey`/`computeIfAbsent`/`merge`/`compute`/`replace`/`remove`/iteration with `String`, `Long`, `Double`, record and `Integer` keys on **both** map classes in every fork, enabled by `-Dbench.pollute=true`), a `--pollute` flag in `CompareRunner` and a usage line in `bench.sh`. A quick `PrintInlining` check showed switchx's `putVal` now compiles `hashCode` as a virtual call too, and throughput fell from ~510 to ~291 ops/µs. Started a polluted run of the read, write, compute, populate and mixed benchmarks in the background.*
+
+**Assistant:**
+
+I've added the `--pollute` option, and a quick check already supports the explanation. The full comparison is still running, so the confirmation isn't final yet.
+
+**What I added (not committed):**
+- **`Maps.pollute()`:** when the forked JVM is started with `-Dbench.pollute=true`, both map classes first run 200K rounds of mixed operations. Those cover `put`, `putIfAbsent`, `get`, `containsKey`, `computeIfAbsent`, `merge`, `compute`, `replace`, `remove` and iteration, using `String`, `Long`, `Double`, record and `Integer` keys. Every forked JVM pollutes both classes, whichever map it benchmarks, so both get identical treatment.
+- **`--pollute` flag** in `CompareRunner` and `bench.sh`. The table header says whether pollution was on, and result files get a `-polluted` suffix.
+
+**Quick check, one short run:**
+
+| `putIfAbsentHitConcurrent`, size 1000 | `hashCode()` in `putVal` | Throughput |
+|---|---|---|
+| jdk | virtual call (`no static binding`) | ~347 ops/µs |
+| switchx, normal run | inlined `Integer::hashCode` | ~510 ops/µs |
+| switchx, polluted | virtual call (`no static binding`) | ~291 ops/µs |
+
+Once your copy sees mixed key types, the JIT compiles it the same way as the JDK's map, and the 47% lead disappears.
+
+---
+
+## 8. Polluted results
+
+*Background run completed (exit 0). Results: `target/jmh-results/comparison-20261124-095727-polluted.csv`.*
+
+**Assistant:**
+
+The polluted run confirms the explanation. Once both maps have seen a mix of key types, the 47% lead is gone, and overall your copy performs the same as the JDK map.
+
+**The rows that had looked faster** (size 1000, 8 threads unless noted):
+
+| Benchmark | Before pollution | With pollution |
+|---|---|---|
+| `putIfAbsentHitConcurrent` | **+47%** | +3.1%, within noise |
+| `putOverwriteConcurrent` | +9.6% | +2.1%, within noise |
+| `populate`, size 10K, 1 thread | +10.8% | −1.2%, within noise |
+| `populatePresized`, size 10K, 1 thread | +10.5% | −6.0% |
+
+**The padding fix still holds:** `putRemoveConcurrent` is −0.9% at 1K and +6.1% at 1M, both within noise, and the mixed-workload writers are within ±6%, all within noise.
+
+**Across all 47 rows**, 40 are within the error margin. The other 7 are small and point in both directions:
+- **switchx faster:** `getMiss` (+12% at 1M, +6% concurrent at 1K) and `getHit` (+2% at 1M).
+- **switchx slower:** `populatePresized` at 10K (−6%) and `putRemove` single-threaded at 1K (−2%).
+
+With 47 comparisons and only 2 forks each, a few rows outside the error band are expected. The `getMiss` result could also be leftover profile differences, since the JDK map has seen even more key types than my warm-up feeds your copy. If it matters to you, `-f 5` on `ReadBenchmark.getMiss` would settle it.
+
+**Overall:**
+1. The original 27–34% slowdown came from `@Contended` being ignored for non-JDK classes, which caused false sharing between counter cells. The manual padding in `CounterCell` fixes it.
+2. The apparent 47% speedup was a benchmark artifact: the JIT could inline `Integer.hashCode()` in your copy but not in the shared JDK class. It disappears under realistic mixed key types.
+3. Your other changes (inlined `Helpers`, probe access through `SharedSecrets`) show no measurable cost.
+
+For future comparisons I'd suggest always running with `--pollute`, since it reflects real-world use more closely.
+
+---
+
+## 9. Progress check (nothing running)
+
+> **User:** how is the benchmark progressing?
+
+**Assistant:**
+
+Nothing is running right now. The last benchmark, the polluted run, finished with no errors, and its results are in my previous message.
+
+| Run | Results |
+|---|---|
+| Full suite, after the padding fix | `target/jmh-results/comparison-20261123-135217.csv` |
+| Polluted run (read, write, compute, populate, mixed) | `target/jmh-results/comparison-20261124-095727-polluted.csv` |
+
+Possible next runs:
+- **`./bench.sh -f 5 --pollute ReadBenchmark.getMiss`** (about 5 minutes) would settle whether the +12% on `getMiss` is real or noise.
+- **Making `--pollute` the default**, then re-running the full suite (about an hour), would give one clean baseline for all benchmarks.
+
+---
+
+## 10. Committing
+
+> **User:** commit the changes
+
+**Assistant:**
+
+I committed the changes as two commits on branch `perf-benchmarks`, and there's nothing left uncommitted:
+
+```
+7764dd9 Add --pollute benchmark option for fair JIT type profiles
+fc586c0 Pad CounterCell manually instead of relying on @Contended
+4d7760c Make ConcurrentHashMap copy build outside java.util.concurrent; add JMH benchmarks
+```
+
+- **`fc586c0`** contains only the `CounterCell` padding fix in `ConcurrentHashMap.java`.
+- **`7764dd9`** contains the `--pollute` option in `Maps.java`, `CompareRunner.java` and `bench.sh`.
+
+Benchmark results under `target/` stay out of git because that directory is gitignored. Nothing has been pushed, and `master` still points at `98c6952`.
+
+---
+
+## 11. The padding classes explained
+
+> **User:** explain in a simple terms the naunces practical principles behind the classes CounterCellPadding, CounterCellValue and CounterCell
+
+**Assistant:**
+
+The three classes have one job: give the `value` field a cache line to itself, so threads updating different counters don't slow each other down.
+
+### 1. The problem: CPUs move memory in 64-byte blocks
+
+A CPU core never reads or writes a single `long`. It loads the whole 64-byte **cache line** that contains it. When one core writes to a line, every other core's copy of that line is invalidated and has to be fetched again.
+
+If two counters sit next to each other in memory, they share one line:
+
+```
+one 64-byte cache line
+┌──────────────┬──────────────┬──────────────┐
+│ cell A.value │ cell B.value │ cell C.value │
+└──────────────┴──────────────┴──────────────┘
+   thread 1        thread 2       thread 3
+```
+
+The threads touch different variables but the same line, so the line keeps moving between cores. This is **false sharing**: no real conflict in the code, but the hardware treats it as one. It caused the 27–34% slowdown.
+
+### 2. The fix: surround `value` with unused space
+
+```
+[ 128 bytes of nothing ][ value ][ 128 bytes of nothing ]
+```
+
+Now no other object can sit on the same cache line as `value`. The JDK gets this from `@Contended`, but the JVM only honours that annotation for JDK classes, so the copy has to do it by hand.
+
+### 3. Why three classes instead of one
+
+The obvious version looks like this:
+
+```java
+class CounterCell { long p1..p16; volatile long value; long q1..q16; }
+```
+
+It isn't reliable, because **the JVM may reorder fields within a class** to pack them efficiently. The JVM does follow one rule you can rely on: **a superclass's fields always come before a subclass's fields.** Inheritance therefore fixes the order:
+
+| Class | Holds | Position in memory |
+|---|---|---|
+| `CounterCellPadding` | `p00`…`p15` (16 longs = 128 bytes) | first, the leading padding |
+| `CounterCellValue extends CounterCellPadding` | `volatile long value` | middle, the real data |
+| `CounterCell extends CounterCellValue` | `q00`…`q15` (128 bytes) | last, the trailing padding |
+
+The layout check confirmed it: `value` at offset 144, with exactly 128 bytes on each side.
+
+### 4. The finer points
+
+- **Padding on both sides.** Objects are allocated one after another. Leading padding protects `value` from the end of the previous object; trailing padding protects it from the start of the next one.
+- **128 bytes, not 64.** Many Intel CPUs prefetch cache lines in pairs, which in practice makes 128 bytes behave like one unit, and some CPUs (Apple M-series, for example) use 128-byte lines. 128 is also what `@Contended` uses by default.
+- **`abstract` on the first two classes.** They are never meant to exist alone; only `CounterCell` gets instantiated.
+- **The padding fields are never read.** The JVM never removes fields from an object's layout, even unused ones, so the space stays reserved.
+- **`CELLVALUE` has to name `CounterCellValue.class`.** `Unsafe.objectFieldOffset(Class, "value")` only finds fields the given class declares itself.
+- **The memory cost is negligible.** Each cell is about 280 bytes instead of about 24. The map creates at most about one cell per CPU core, and only when threads actually collide, so this is a few KB at most.
+- **Why not just use the JVM flag?** `-XX:-RestrictContended` would have to be set on every deployment, and it turns on `@Contended` for every class on the classpath. The class-hierarchy padding works everywhere with no flags — the same technique the LMAX Disruptor and JCTools use.
+
+**In one sentence:** `CounterCellPadding` and `CounterCell` reserve 128 empty bytes on each side, and `CounterCellValue` holds the real counter between them; the data is split across three classes because inheritance is the only way to force the JVM to lay the fields out in that order.
+
+---
+
+## 12. Global / per-entry expiry: goal and approach
+
+> **User:** now i want to move toward adding global/per-entry expiry duration. first tell me what you think about this goal and its implementation approach
+
+**Assistant:**
+
+I think it's a good goal, and forking CHM is a reasonable way to do it. Almost all the effort goes into getting expiry semantics right in every corner of the map; storing an expiry time per entry is the easy part.
+
+### Is it worth doing?
+
+**Caffeine** already offers global and per-entry expiry (`expireAfterWrite`, `expireAfterAccess`, custom per-entry rules through its `Expiry` interface), plus removal listeners. It wraps a `ConcurrentHashMap` rather than forking it.
+
+A fork still makes sense when you need things a wrapper can't do cleanly:
+- **Atomicity.** "Is this entry expired? Then treat it as absent and insert the new value" happens inside the bin lock, in a single step.
+- **No second structure.** The expiry time lives inside the node itself.
+- **Your own hooks.** Expiry becomes an event source you control end to end.
+
+If it's research or you need those properties, it's worth it. If you just need a cache with TTLs, use Caffeine.
+
+### The approach I'd take
+
+**1. Store a deadline per entry; a global TTL is just the default.**
+- Add a `long expiresAt` to `Node`, using `System.nanoTime()`. The global duration is the default when no explicit TTL is given.
+- Get the time through a pluggable `Ticker`, so tests can move time forward.
+- Start with **expire-after-write**. **Expire-after-access** makes every `get()` write a timestamp, which destroys CHM's fast lock-free reads; postpone it.
+
+**2. Expired entries must be invisible immediately, removed later.**
+- **Logical expiry (required for correctness):** every read path treats an expired entry as absent.
+- **Physical removal (memory):** a separate step frees the entry.
+
+Logical expiry has to cover every entry point: `get`, `containsKey`, `containsValue`, `getOrDefault`; `putIfAbsent` (expired = absent); `replace`, `remove(k, v)`; `compute*`/`merge` (function sees `null`); iterators, spliterators, `forEach`, parallel `reduce`/`search`; `keySet`/`values`/`entrySet` views, `equals`, `hashCode`, `toString`, serialization. **`size()` becomes approximate** until expired entries are physically removed.
+
+**3. Physical removal, cheapest first:** (1) on access, under the bin lock; (2) during resize — `transfer()` already copies every node; (3) small sweeps during writes with a moving cursor (as Redis does); (4) optionally a background sweeper for idle maps. Avoid a global priority queue of deadlines (O(log n), contended). For near-exact removal later, use a **hierarchical timer wheel** (Caffeine's approach).
+
+**4. The details that will cause bugs:**
+- Value and deadline can disagree between threads — fix the ordering (write deadline then volatile `val`; read `val` then deadline) or update both under the bin lock, and document the guarantee.
+- `transfer()`, `TreeNode`/`TreeBin` conversion and `readObject` create new nodes — forgetting `expiresAt` makes entries immortal after a resize.
+- Serialization: save remaining TTL, not raw `nanoTime`.
+- Racing removals (sweeper vs `put`): exactly one wins; removal must check it is still the same expired node.
+- **Clock cost:** `get` is ~5–15 ns, `System.nanoTime()` ~15–25 ns on Linux — could double `get`. Use a coarse cached clock (`volatile long` refreshed ~every 1 ms).
+- Memory: a `long` per node takes it from about 32 to about 40 bytes; a `TimedNode` subclass avoids that but complicates every node-creation site. Accept the 8 bytes.
+
+**5. Suggested phases:**
+1. **Core:** deadline in `Node`, `Ticker`, global default plus `put(k, v, Duration)`, logical expiry everywhere, removal on access and during resize, small sweeps on writes. Tests: port the JSR-166 TCK `ConcurrentHashMap` tests plus fake-ticker expiry tests. Benchmarks: compare against the current map with TTLs disabled.
+2. **Observability:** expiry and removal events, fired outside the bin lock, exactly once.
+3. **Precision and policies:** timer wheel, per-entry policy `(k, v) -> Duration`, maybe expire-after-access.
+
+**Three questions that change the design:**
+1. When an entry expires, do you need an event at about that moment, or is it enough that it eventually disappears?
+2. Expire-after-write only, or also expire-after-access?
+3. How precise must expiry be — is ~1 ms acceptable?
+
+---
+
+## 13. How Oracle Coherence does expiry and `MapListener`
+
+> **User:** before proceeding further, let us discuss the approach oracle coherence takes for slot expiry. in coherence we have maplistener interface that can capture insertion, removal and expiration events, which i want to have in my custom implementation. how coherence implement this interface.
+
+> **Superseded in part by §16**, which checks these claims against the Coherence 26.1.0.0.0 / CE `26.1.0-0-0` source. Main correction: partitioned (distributed) caches expire entries **proactively** via a scheduled `EvictionTask`; only a standalone `LocalCache` is purely lazy.
+
+**Assistant** (answered from memory of the Coherence API, not a fresh look at the docs; version-specific details flagged):
+
+### 1. The API
+
+**`ObservableMap`** (`com.tangosol.util`) adds listener registration at three levels of scope:
+
+```java
+void addMapListener(MapListener l);                                // every entry
+void addMapListener(MapListener l, Object key, boolean fLite);     // one key
+void addMapListener(MapListener l, Filter filter, boolean fLite);  // entries/events matching a filter
+// plus the matching removeMapListener(...) overloads
+```
+
+**`MapListener`** has exactly three callbacks:
+
+```java
+void entryInserted(MapEvent evt);
+void entryUpdated(MapEvent evt);
+void entryDeleted(MapEvent evt);
+```
+
+**There is no `entryExpired` callback.** An expiry arrives as `entryDeleted`, marked as a special kind of delete.
+
+**`MapEvent`** carries the source map, an event id (`ENTRY_INSERTED` / `ENTRY_UPDATED` / `ENTRY_DELETED`), the key, the old value and the new value.
+
+Conveniences: `AbstractMapListener` (no-op defaults), `MultiplexingMapListener` (single `onMapEvent`), `MapEventFilter` (mask `E_INSERTED`, `E_UPDATED`, `E_DELETED`, `E_UPDATED_ENTERED`, `E_UPDATED_LEFT`, … around a normal filter), and **lite registration** (`fLite = true`: old/new values may be omitted).
+
+### 2. How expiry shows up: a "synthetic" delete
+
+`CacheEvent extends MapEvent` and adds:
+- **`isSynthetic()`:** true when the cache caused the change (expiry, eviction, read-through load), not a client.
+- **`isExpired()`:** added in newer releases (12.2.1.4 / 14.x, if I remember right) to distinguish expiry from other evictions.
+
+```java
+public void entryDeleted(MapEvent evt) {
+    if (evt instanceof CacheEvent ce && ce.isSynthetic()) {
+        // expired or evicted, not removed by a client
+    }
+}
+```
+
+### 3. How expiry itself works
+
+In the local cache implementations (`LocalCache` / `OldCache`, also the backing map of partitioned caches):
+- **TTL:** cache-wide default (`setExpiryDelay`), per-entry override `put(key, value, cMillis)`; `CacheMap.EXPIRY_DEFAULT` (0) = use default, `EXPIRY_NEVER` (-1) = never.
+- **Each entry stores its own deadline.**
+- **Expiry is lazy.** Entries are checked on access and removed if expired; bulk cleanup is triggered when an operation arrives after a "next flush time" (newer versions also have background eviction).
+- **Consequence:** `entryDeleted` fires when the entry is **actually removed**, possibly well after its deadline. Coherence's documentation is explicit that expiry is not proactive — so matching Coherence does not require a timer wheel.
+
+### 4. How listeners are stored and events delivered
+
+- **`MapListenerSupport`** holds listeners in three groups (all entries; per key; per filter), gathers the applicable ones on each change, fires one event, and has an `isEmpty()` fast path.
+- **Local maps** (`ObservableHashMap`, `LocalCache`): events are dispatched on the mutating thread, as part of the operation — simple and ordered, but a slow listener slows writers.
+- **Clustered caches:** events are delivered asynchronously on the service's event dispatcher thread, order preserved per key. The `SynchronousListener` marker opts out of the queue.
+- **Server-side interceptors** (unified event model, `EventInterceptor`/`EntryEvent`): pre-change events (`INSERTING`/`UPDATING`/`REMOVING`, can modify or veto) and post-change events (`INSERTED`/`UPDATED`/`REMOVED`) — a separate, more powerful layer.
+
+### 5. What this means for the CHM fork
+
+Copy directly:
+1. Three callbacks, with expiry as a delete flagged synthetic/expired — preferably a cause enum (`EXPLICIT`, `EXPIRED`, later `EVICTED`).
+2. Lazy expiry with late events; removal under the bin lock makes each expiry event **fire exactly once**.
+3. Three listener scopes plus lite mode, with a single volatile "any listeners?" check on the hot path.
+4. The `put(k, v, ttl)` / default TTL / never-expire convention.
+
+The decision Coherence doesn't make for you — when, relative to the bin lock, listeners run:
+
+| Option | Ordering | Risk |
+|---|---|---|
+| Call listeners **inside** the bin lock | per-key order guaranteed, simple | a slow listener stalls that bin; a listener writing back can deadlock across bins |
+| Build the event inside the lock, call listeners **after** releasing it | no blocking under the lock | same-key events can be delivered out of order |
+| Build the event inside the lock, **queue** it to dispatchers **chosen by key hash** | per-key order preserved, writers never block (Coherence's clustered model) | asynchronous; needs dispatcher threads and a bounded queue with backpressure |
+
+Recommendation: option 3 by default, plus an opt-in for synchronous delivery like Coherence's `SynchronousListener`.
+
+Open questions:
+1. Are "before change" events (`INSERTING`/`UPDATING`, which can reject a change) needed, or only after-the-fact `MapListener` events?
+2. Is filter-based registration needed from the start, or are all-entries and per-key enough for phase 1?
+3. Is it fine for expiry events to arrive late, when the entry is actually removed, as in Coherence?
+
+---
+
+## 14. Session ID
+
+> **User:** tell me this session id
+
+**Assistant:**
+
+This session's ID is **`f4dee967-62a4-440e-bc90-35fde1994e27`** (read from the session's scratchpad path, so very likely but not certain). Resume with `claude --resume f4dee967-62a4-440e-bc90-35fde1994e27`, or `claude --resume` and pick it from the list.
+
+---
+
+## 15. This transcript
+
+> **User:** write a complete markdown transcript of our disscussions in this project in the project dir
+
+*Wrote this file: `SESSION-TRANSCRIPT.md` in the project root (not committed).*
+
+---
+
+## 16. Coherence 26.1.0.0.0 (Grid and CE): expiry, verified against source
+
+> **User:** update your information about slot expiry implementation in coherence to contain Oracle Coherence for Java Version 26.1.0.0.0 grid and ce editions
+
+*Searched the web and fetched the 26.1.0 "What's New" page and the CE GitHub releases. The Coherence 26 announcement blog returned 403 and the `fusion-middleware/coherence/26.1` docs paths returned 404. Downloaded CE tag `26.1.0-0-0` sources (`LocalCache.java`, `CacheEvent.java`, `PartitionedCache.java`, `partitionedCache/Storage.java`) and searched them locally.*
+
+**Versions**
+- Commercial: **Oracle Coherence 26.1.0.0.0**. CE: **Coherence CE v26.1.0-0-0** (git tag `26.1.0-0-0`, commit dated Nov 10, 2026; released Nov 13 per GitHub).
+- Java SE 21 minimum; Java SE 17 no longer supported. Java SE 25 is supported. Jakarta EE 11 (`jakarta.*` packages).
+- Release notes describe features as "commercial Coherence 26.1.0.0.0 or the corresponding compatible Community Edition capability". Grid Edition source isn't public; everything below is from the CE source. Grid Edition presumably shares this core, but that is unverified.
+
+**Standalone local cache (`com.tangosol.net.cache.LocalCache`): lazy, no background thread**
+- Each `LocalCache.Entry` has `private volatile long m_dtExpiry`, an absolute deadline in epoch milliseconds (0 means no expiry). The cache default is `m_cExpiryDelay` / `setExpiryDelay(int)`.
+- `put(k, v, cMillis)` uses `CacheMap.EXPIRY_DEFAULT = 0` (cache default) and `EXPIRY_NEVER = -1`. Every update re-runs `scheduleExpiry()`, which resets the TTL.
+- Expiry index: `LongArray m_arrayExpiry` (a `SparseArray`) maps time buckets to sets of keys. Deadlines are rounded down with `lMillis &= ~0xFFL`, giving **256 ms buckets**.
+- Detection and removal happen only on calling threads:
+  - The read path (`getEntryInternal` → `removeIfExpired`), and iterators, which filter with `removeIfExpired`.
+  - `tryEvict()`/`evict()`, triggered by put/get/containsKey/remove/size. They drain all buckets older than now, then block another flush for 256 ms (`m_lNextFlush = now + 0x100L`).
+- **No thread is created.** If nobody touches the cache, expired entries (and their events) wait indefinitely.
+- Inferred from the code, not documented: batch eviction tests the bucket-rounded time, so an entry can be removed up to about 255 ms *before* its exact deadline.
+
+**Partitioned (distributed) cache: proactive, a scheduled `EvictionTask`**
+- `Storage.scheduleEviction(cExpiryMillis)` schedules an `EvictionTask` on the **service's `DaemonPool`**. It runs at startup with the default expiry, and on every `put` whose TTL differs from the default. If a new deadline is sooner than the scheduled one, it cancels that task and schedules a new one.
+- `EvictionTask.run()` calls `mapCCM.evict()` on the backing `LocalCache`, then `service.processChanges()` (which emits the events). It then reschedules itself for `max(EVICTION_DELAY = 250 ms, getNextExpiryTime() − now)`.
+- **Result: expiry events in a distributed cache fire close to the deadline**, within the 256 ms bucket granularity and the 250 ms minimum delay, *not* lazily on the next access.
+
+**The event an expiry produces**
+- `LocalCache.Entry.discard()` dispatches `MapEvent.ENTRY_DELETED`, with the entry's value as the old value and `null` as the new value. It is created as `new CacheEvent(…, synthetic, TransformationState.TRANSFORMABLE, false, expired)` (constructor `@since 22.06`). The flags come from a thread-local key mask set in `removeEvicted`, so expiry deletes are **`isSynthetic() == true` and `isExpired() == true`**. Size-based evictions are synthetic but not expired.
+- **Local cache delivery:** `dispatchEvent` is `synchronized (this)` and calls `listenerSupport.fireEvent(evt, false)`. Listeners therefore run **synchronously on the thread that triggered removal, while holding the cache monitor**, and their exceptions are logged rather than rethrown.
+- **Partitioned cache:** the storage side encodes `id | EVT_SYNTHETIC | EVT_EXPIRED` into the `PartitionedCache.MapEvent` message sent to listening members, so the expired flag survives the network hop. Synthetic deletes are counted as evictions, not removes. Client-side delivery on the service's event dispatcher thread wasn't verified in the 26.1 source.
+
+**Sliding expiry (exists in 26.1; distributed caches only)**
+- `<sliding-expiry>` (default `false`) in a `distributed-scheme`'s `backing-map-scheme` makes reads extend the TTL.
+- Implementation: `checkSlidingExpiry(...)` calls `entry.expire(getExpiryDelay())` when the entry was read but not changed.
+- 26.1 breaking change: "`get` and `getAll` on read-through-capable or sliding-expiry caches are now treated as write-shaped operations for quorum and execution routing because they can commit replicated state." Reads stop being pure reads here, too.
+
+**Listener machinery (`MapListenerSupport`)**: unchanged from §13. It keeps global/filter and per-key registrations, tracks standard vs lite registration per listener, uses an optimization plan (`NO_LISTENERS`, `ALL_LISTENER`, `KEY_LISTENER`, …), and fires with `collectListeners(event)` then `enrichEvent(...).dispatch(...)`. `SynchronousListener` / `MapListener.isSynchronous()` put a listener in the synchronous group. Fix COH-34044 in 26.1.0: an `InKeySetFilter` listener could miss events when another filter listener was registered on the same cache.
+
+**What changes for the CHM fork design**
+1. Matching Coherence's *distributed* behaviour means **near-deadline expiry events**, so a scheduler is needed, not only lazy removal. Coherence's recipe is simpler than a timer wheel:
+   - a per-entry absolute deadline;
+   - an index of 256 ms buckets, each holding a set of keys;
+   - one scheduled task that drains overdue buckets and re-arms itself for the next bucket, waiting at least 250 ms between runs.
+2. Coherence protects that index with one monitor. That's acceptable for `LocalCache`, which is fully synchronized, but would undo CHM's per-bin concurrency. Our version needs a concurrent index: a `ConcurrentSkipListMap<bucket, concurrent key set>`, striped indexes, or a timer wheel.
+3. Coherence accepts up to about 256 ms early or late expiry. Using the same bucket size is a reasonable default, and it also suits a coarse cached clock.
+4. Use the same event shape: delete + `synthetic` + `expired`. Unlike `LocalCache`, don't call listeners while holding a lock; use the per-key ordered asynchronous dispatch from §13, with an option for synchronous delivery.
+5. Sliding expiry should be an explicit opt-in. Coherence itself now treats such reads as writes.
+
+**Sources:** [CE releases](https://github.com/oracle/coherence/releases) · [26.1.0 What's New](https://docs.oracle.com/en/middleware/standalone/coherence/26.1.0/release-notes/whats-new-this-release.html) · CE source at tag `26.1.0-0-0`: `prj/coherence-core/src/main/java/com/tangosol/net/cache/{LocalCache,CacheEvent}.java`, `prj/coherence-core-components/src/main/java/com/tangosol/coherence/component/util/daemon/queueProcessor/service/grid/partitionedService/{PartitionedCache,partitionedCache/Storage}.java`, `prj/coherence-core/src/main/resources/coherence-cache-config.xsd` · [12.2.1.4 CacheEvent javadoc](https://docs.oracle.com/en/middleware/fusion-middleware/coherence/12.2.1.4/java-reference/com/tangosol/net/cache/CacheEvent.html) · [C++ Extend client releases (COH-25045, `isExpired`)](https://github.com/oracle/coherence-cpp-extend-client/releases)
+
+---
+
+## 17. Expiry and events design for the CHM fork
+
+> **User:** *(pasted requirements)* local cache only (not partitioned or clustered); call out any design decision that would sacrifice CHM's advantages; fire events on writes (mainly inserts), on expiry and on explicit removal, not on reads; 256 ms deadline buckets; no threads; per-entry deadline; lazy expiry; no before-change events; refer to Redis, Hazelcast and Ignite tricks. Write a comprehensive section about the changes required to the CHM fork.
+
+*Measured `Node` layouts on JDK 25 (an int deadline fits in existing padding: 32 B; plus an intrusive link: 40 B). Wrote the full design to `docs/expiry-design.md`.*
+
+**Assistant:** the design is in [`docs/expiry-design.md`](docs/expiry-design.md). Summary:
+- **Reads observe, writes and maintenance mutate.** `get` and traversers hide expired entries but never lock or remove them.
+- **`int` deadline in ~268 ms ticks** (`nanoTime >>> 28`, always rounded up), which costs no extra memory. The index is an **intrusive hashed wheel of probe-striped Treiber stacks**: O(1), lock-free, no allocation per entry.
+- **Re-file on drain** instead of moving entries when their deadlines change. Drained references are **validated by key**, so they survive `transfer` and treeify copies.
+- **No threads:** a CAS-gated single drainer runs from writes (and optionally reads) with a **work budget** (Redis/Ignite style), plus `expireNow()` for user-scheduled maintenance.
+- **Events:** a Coherence-shaped `MapListener` (inserted / updated / deleted, with an `EXPIRED`/`EXPLICIT` cause). By default listeners run after the bin lock is released; synchronous-under-lock delivery is an opt-in.
+
+---
+
+## 18. Design checked against Valkey 9.2.0 and Hazelcast 5.7.0 source
+
+> **User:** before applying your suggested phases, read the latest source code of Valkey and Hazelcast and use it to strengthen your knowledge and the design decisions.
+
+*Cloned Valkey tag `9.2.0` (`expire.c`, `db.c`, `server.c`, `vset.c`, `module.c`) and Hazelcast tag `v5.7.0` (sparse: `ExpirySystemImpl`, `ExpiryMetadataImpl`, `TimeStripUtil`, `ClearExpiredRecordsTask`, `MapClearExpiredRecordsTask`, `ExpirationManager`, `AbstractEvictableRecordStore`, `EventServiceImpl`, `MapEventPublisherImpl`). Updated `docs/expiry-design.md`: §2 rows rewritten from source, new §2.1, §3.1, §3.2, new §4.0, §5.2, §5.3, new §5.6, §6.1, §7.2, §7.3, §7.4, §8, §10.*
+
+**Assistant:** the full table is in design §2.1. The main points:
+- **Both systems find expired entries by walking every TTL entry.** Valkey scans a TTL-only table with a resumable cursor; Hazelcast iterates a TTL-only side CHM, 10 % / 16 per batch / 1 ms every 5 s. Their cost is proportional to the TTL population, while the wheel's is proportional to the entries due. That is now argued explicitly in §4.0, with the scan kept as a zero-memory fallback.
+- **Valkey's newest TTL feature (hash fields, `vset.c`) uses time buckets** of 16 ms–8 s, rounded up. That supports the 268 ms tick choice.
+- **Hazelcast moved TTL metadata out of the record** into a side map: ≈ 64 B per TTL entry, plus a second lookup on reads. Valkey stores the expiry as an optional field inside the object. Our in-node `int` beats both, and Valkey's optional field is precedent for `TimedNode`.
+- **Both delete expired entries on read, but only because one thread owns the data.** Valkey's read-only replicas hide without deleting, which is our rule.
+- **Adopted:**
+  - a dual 1 ms / node-count drain budget, with the clock checked every 16 nodes;
+  - one clock read per operation (Valkey `cmd_time_snapshot`);
+  - "already-past TTL ⇒ no insert, DELETED(EXPIRED)" (Valkey `checkAlreadyExpired`);
+  - a flattening per-thread queue for listeners that write, so events are never delivered recursively (Valkey post-notification jobs);
+  - mode C specified like Hazelcast's `StripedExecutor`: order key = key hash, bounded queue, timed offer, dropped-event counter;
+  - expiry metrics (§5.6).
+
+---
+
+## 19. Design checked against Caffeine 3.3.1, Ignite 2.18.0 and Netty 4.2.21 source
+
+> **User:** for the sake of completeness, also read the latest Caffeine, Ignite and Netty `HashedWheelTimer` source and update your thinking and techniques if required.
+
+*Sparse-cloned Caffeine `v3.3.1` (`TimerWheel`, `BoundedLocalCache`, `Pacer`), Ignite `2.18.0` (`GridCacheTtlManager`, `GridCacheSharedTtlCleanupManager`, `IgniteCacheOffheapManagerImpl`, `GridCacheMapEntry`) and Netty `netty-4.2.21.Final` (`HashedWheelTimer`). Updated `docs/expiry-design.md`: §1, §2 rows, new §2.2, §3.3, §4 (retitled), §4.0, §4.1 (rewritten), §4.2, §4.3, §4.4, §5.2, §5.3, §5.4, §5.5, §7.3, §8, §9, §10.*
+
+**Assistant:** one structural change and several refinements (design §2.2):
+- **Structural: the Netty/Caffeine split.** Both keep the timer wheel **single-owner**, as plain lists with no atomics, and give writers only a lock-free hand-off. The design now uses S padded **intake** stacks for the whole map, plus a **drainer-owned** wheel. Writers still pay one CAS. Index memory falls from up to ~16 MB of padded per-slot stripes to ~24 KB. A drainer-to-writer race on dropping a node is closed by a "clear, then re-check" rule.
+- **Corrections to earlier claims:**
+  - Netty does not re-file; it uses immutable deadlines plus `remainingRounds`. Re-file on drain is **Caffeine's** technique.
+  - Ignite's main index is the off-heap **B+tree** `PendingEntriesTree`, with remove+insert on every TTL update. The skip list is only for near caches.
+- **Validate-by-key is standard practice:** Caffeine `evictEntry` and Ignite `onTtlExpired` both re-check under a lock. Caffeine can compare node identity only because its node is CHM's *value*; as a fork, we must match by key.
+- **Adopted:**
+  - a node budget of 1024 (Caffeine/Ignite use 1000), plus a "smooth" preset based on Ignite's per-operation batch of 5;
+  - Caffeine's read rules: an expired hit drains, a miss drains only if `drainStatus == REQUIRED`;
+  - `nextExpiryDelay()` plus an optional user-supplied `ExpiryScheduler`, paced like Caffeine's `Pacer` with ~1 s coalescing. Idle maps now get timely EXPIRED events without the map owning a thread;
+  - a hierarchical-wheel layout in ticks for phase 3.
+
+---
+
+## 20. Coherence's role, never-expiring entries, event threads, relaxed requirements, CacheFactory
+
+> **User:** in your summary you refer less to Oracle Coherence 26, why? How do you want to represent never-expiring entries in a map with expiring entries? For event triggering you can use a thread other than the caller thread if performance will be better. Do you want to take design decisions that could give better performance but that my requirements prevent? Also, I want a CacheFactory-like class to create several independent caches in one app.
+
+*Updated `docs/expiry-design.md`: R5 amended and R9 added; new §3.4 (never-expiring entries), §7.5 (mode D: factory-owned event threads), §11 (`CacheFactory`), §12 (options blocked by the requirements). Checked Coherence `LocalCache.getCurrentTimeMillis` / `setOptimizeGetTime` in the CE 26.1 source.*
+
+**Assistant:**
+- **Coherence is underweighted in the summary only.** It supplies the event model, the 256 ms buckets, the lazy gated flush, the no-thread local cache, `size()` → evict, and now `CacheFactory`. Its single-monitor internals are what we must avoid.
+- **"Never" = `deadline == 0`.** Such an entry is never indexed and never makes a read touch the clock.
+- **Event threads help only for slow listeners.** The new mode D uses dispatcher threads shared per factory, per-key ordering, batching and park-aware wake-ups. Mode B stays the default.
+- **Proposed:** one optional factory "timekeeper" thread for a cached clock (the largest gain) plus cleanup every tick. **Needs the user's decision.**
+
+---
+
+## 21. Timekeeper approved; remaining decisions
+
+> **User:** yes, allow the timekeeper thread. Do you have any other open design decisions I should confirm?
+
+*Updated `docs/expiry-design.md`: R5 marked decided, §12 rewritten with the settled design (§12.1), visibility note in §5.5, benchmark 2 and phase 1 updated, new §13 listing open decisions D1–D15.*
+
+**Assistant:**
+- **Correction found while specifying it:** a "+1 tick margin" on deadlines computed from the cached clock is unsafe if the timekeeper stalls longer than a tick, because entries could then expire *early*. So **writes keep the real clock and only reads use the cached tick.** A stall can only make expiry late.
+- Callers now do cleanup only as a fallback. Open decisions D1–D15 are listed in design §13, each with a recommendation.
+
+---
+
+## 22. Executing the transcript: decisions D1–D15
+
+> **User:** read session transcript SESSION-TRANSCRIPT.md and execute it
+
+*Read this file and `docs/expiry-design.md`. Asked the user to confirm decisions D1–D15; the user rejected the question dialog to answer in text.*
+
+> **User:**
+> D2 --> a, no need for Coherence semantics
+> D4 --> a
+> D6 --> 3 options, the first is the default: no event at all, one DELETED per entry, one "cleared" callback
+> D8 --> Reject the incoming items and raise rejectItem event
+> D1, D3, D5, D7, D9, D10, D11, D12, D13, D14, D15 --> Recommendation
+
+*(Sent three times.) Recorded the decisions in design §13 and updated §5.6, §6.1 and §7.1–7.5: D6 = `ClearEvents.NONE | PER_ENTRY | CLEARED` (default `NONE`); D8 = reject the event, call `rejectItem` on the writer, count it in `rejectedEvents` (no `BLOCK`, no silent drop). Created branch `expiry-events` (D15) and started phase 1.*
+
+---
+
+## 23. Phase 1: per-entry expiry core
+
+> **User:** continue phase 1
+
+*Implemented phase 1 in `ConcurrentHashMap.java` plus `Ticker` and `ExpiryStats` (design §10.1): int deadline ticks of 2²⁸ ns (rounded up, never early; 0 = never), TTL overloads of `put`/`putIfAbsent`/`replace`, `getTtl`/`setTtl`, `EXPIRY_NEVER`/`KEEP_TTL`, reads hide expired entries, writes under the bin lock treat them as absent and reuse the node, padded intake stacks feeding a drainer-owned 4096-slot wheel, gated drain with a dual budget (1024 nodes, 1 ms), `expireNow`, `nextExpiryDelay`, serialization of remaining TTLs. Tests: `ExpiryTest` (26) and `DifferentialTest` (300 K random operations against the JDK map).*
+
+**Problems found and fixed on the way:**
+- An earlier "compiles cleanly" report was wrong: a grep filter hid a `JAVA_HOME` error, because `/opt/java/jdk-25.0.5.0.3` no longer exists. Switched to `/usr/lib/jvm/java-25-openjdk`.
+- A drain started inside a `compute` on the same thread corrupted the bin: fixed with a `holdsLock` guard and re-filing (the regression test fails without the guard).
+- Entries left overdue by a budget-limited drain waited a whole wheel revolution: fixed with an overdue list.
+
+> **User:** how is the benchmark progressing?
+
+*(Asked several times while benchmark 1, TTLs unused vs the JDK map, ran.)*
+
+**Assistant:** first results: `containsKey` −5.0 %, `putRemove` −8.5 %. Proposed investigating with `-XX:+PrintInlining`.
+
+> **User:** yes, investigate with PrintInlining and fix it
+
+*Found: `beginWrite` (126 B) and `afterWrite` (48 B) not inlined; `putVal`/`replaceNode` grew from ~435 to ~690 bytecodes; `get` paid a volatile load of `deadline`. Fixed with a plain `deadline` field (volatile store before `val` on writes), tiny always-inlined guards, and untimed fast paths that run the unmodified JDK code while no TTL is in use (backing out to the timed path if they meet a node with a deadline).*
+
+**Assistant:** after the fixes `putRemove` −4.8 %, `containsKey` −5.3 %, `getHit` −1.1 % (noise). The remaining write gap is the +8 B per node (40 vs 32 B/op, D3); `TimedNode` would remove it.
+
+---
+
+## 24. Phase 1 accepted and committed
+
+> **User:** accept it, commit phase 1
+
+*Recorded the acceptance in design §10.1 (2026-11-26). Committed `282f5c2`.*
+
+---
+
+## 25. Phase 2, step 1: events in the map
+
+> **User:** start phase 2
+
+*Implemented `MapListener`, `MapEvent` (`Cause.EXPLICIT/EXPIRED`, lite events), `Delivery` (B `SYNC_AFTER_LOCK` default, A `SYNC_UNDER_LOCK`, D `ASYNC` reserved), `ClearEvents`, and `addMapListener`/`addKeyListener`/`remove…`/`setClearEvents` on the map (design §10.2). At most two events per write (DELETED(EXPIRED), then the write's own); mode B delivered after the lock with per-thread flattening; mode A fired under the lock, before any change of the bin's head node.*
+
+**Bug found by the new replay test:** a mode-A event could be reordered when a write changed the bin head (the bin lock *is* the head node, so another thread could lock the new head and report first). Fixed with `unlinkHead` and by locking a new node before CASing it into an empty bin; the replay test fails 4 runs out of 5 without the fix. `EventTest` (17). Benchmark without listeners: `putRemove` −2.2 % (noise), `containsKey` −4.6 %, `getHit` +1.9 %.
+
+---
+
+## 26. Phase 2, step 2: CacheFactory and the timekeeper
+
+> **User:** yes, commit step 1 and start step 2
+
+*Committed `a9c6947`. Implemented `Cache`, `CacheConfig`, `FactoryConfig`, `CacheStats`, `CacheFactory` (`getDefault`, `create`, `getCache` with conflict check, wildcard schemes, `destroyCache`, `close`, `runTimekeeper`) and `MapListener.cacheDestroyed` (design §10.3). A cache is a package-private subclass of the map, not a wrapper. One timekeeper thread per factory (modes `THREAD`/`MANUAL`/`OFF`), started on the first TTL write: it publishes a cached tick every ~34 ms for reads and drains every cache round-robin at each tick boundary; callers drain only when 2+ ticks behind (D9). `FactoryTest` (18), including a 2-second race of 4 writers against the real timekeeper checked by a mode-A replay model.*
+
+---
+
+## 27. Phase 2, step 3: mode D
+
+> **User:** commit step 2 and start step 3
+
+*Committed `b7569be`. Implemented `EventDispatcher` (design §10.4): T dispatcher threads per factory (default `min(4, NCPU/2)`), shared by all caches, started on the first `ASYNC` registration; one bounded MPSC array queue per thread (one CAS per enqueue, inheritance-padded indexes); lane = hash(cache seed, key). Events are enqueued in the under-lock hook, so one key's events are queued in lock order; the wake-up runs after the lock and only if the thread is parked. Full queue (D8): rejected, counted in `CacheStats.rejectedEvents`, `rejectItem` called on the writer outside the lock. Added `FactoryConfig.eventThreads`/`eventQueueCapacity` and `CacheFactory.flushEvents`. `AsyncEventTest` (14).*
+
+**Assistant (summary):**
+- 78 tests pass, 5 full runs in a row.
+- The race test (4 writers, real timekeeper, replay through a mode-D listener) fails 3 runs out of 3 when the enqueue is moved after the lock, so it catches per-key reordering.
+- Choices to confirm: `destroyCache` waits up to 5 s for queued events before `cacheDestroyed`; `entriesCleared` runs on the clearing thread, unordered with queued events; events queued before `removeMapListener` may still arrive.
+- Not done: `entriesExpired(List)` batching, mode C, measuring the B/D crossover.
+
+---
+
+## 28. destroyCacheNow; step 3 committed
+
+> **User:** add destroyCacheNow method that kills cache immediately. commit step 3. wait till i tell you what the next step
+
+*Added `CacheFactory.destroyCacheNow(name)`: marks the map so dispatchers discard its queued events, clears it without events, calls `cacheDestroyed` at once on the calling thread and never waits; a listener call already running is not interrupted. Test `destroyCacheNowDiscardsQueuedEventsAndDoesNotWait`. 79 tests pass, 3 runs. Committed `996c0ce` (step 3 plus `destroyCacheNow`).*
+
+---
+
+## 29. Transcript and bench.sh updated
+
+> **User:** update session transacript and bench.sh
+
+*Updated this file (header, §22–30, appendix). `bench.sh`: restored the executable bit and replaced the hard-coded `/opt/java/jdk-25.0.5.0.3` with detection (`JAVA_HOME_25`, else `/usr/lib/jvm/java-25-openjdk`, `/usr/lib/jvm/java-25`, `/opt/java/jdk-25.0.5.0.3`); it fails with a clear message if no JDK 25 is found. Both committed afterwards.*
+
+---
+
+## 30. How to build and test now
+
+```
+export JAVA_HOME=/usr/lib/jvm/java-25-openjdk PATH=/usr/lib/jvm/java-25-openjdk/bin:$PATH
+mvn -q test                    # 79 tests: ExpiryTest 26, DifferentialTest 3, EventTest 17, FactoryTest 18, AsyncEventTest 15
+./bench.sh --quick --pollute   # JDK 25 is found automatically
+```
+
+---
+
+## Appendix: open items at the end of the session
+
+- **Waiting for the user** to name the next step (§28).
+- Phase 3 candidates (design §10): filter registration, `ExpiryPolicy`, expired-node dropping and copy-filing in `transfer`, optional `TimedNode` (removes the +8 B/node write cost), hierarchical wheel, mode C (user `Executor`), `entriesExpired(List)` batching.
+- Not done in phase 2: per-cache `keyType`/`valueType` checks; `ExpiryScheduler`/pacer for standalone maps (§5.4).
+- Benchmarks not yet run: cached tick vs `System.nanoTime()` on reads of TTL entries (design benchmark 2); B vs D listener crossover (§7.5, estimated ~1 µs).
+- Older optional items: `./bench.sh -f 5 --pollute ReadBenchmark.getMiss` to settle the +12 % `getMiss` difference; making `--pollute` the default in `CompareRunner`.
+- This file and the `bench.sh` fix are committed on `expiry-events`.

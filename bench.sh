@@ -9,11 +9,21 @@
 #   ./bench.sh --pollute               # warm both maps up with mixed key types (fair JIT type profiles)
 #   ./bench.sh -l                      # list benchmarks
 #
-# JAVA_HOME defaults to the local JDK 25; override with JAVA_HOME=... ./bench.sh
+# Needs JDK 25: set JAVA_HOME_25=/path/to/jdk-25, otherwise the first of the
+# known install locations below that exists is used.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-export JAVA_HOME="${JAVA_HOME_25:-/opt/java/jdk-25.0.5.0.3}"
+if [[ -z "${JAVA_HOME_25:-}" ]]; then
+  for d in /usr/lib/jvm/java-25-openjdk /usr/lib/jvm/java-25 /opt/java/jdk-25.0.5.0.3; do
+    if [[ -x "$d/bin/java" ]]; then JAVA_HOME_25="$d"; break; fi
+  done
+fi
+if [[ -z "${JAVA_HOME_25:-}" || ! -x "$JAVA_HOME_25/bin/java" ]]; then
+  echo "bench.sh: JDK 25 not found; set JAVA_HOME_25=/path/to/jdk-25" >&2
+  exit 1
+fi
+export JAVA_HOME="$JAVA_HOME_25"
 export PATH="$JAVA_HOME/bin:$PATH"
 
 if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
