@@ -886,6 +886,11 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /** Expiry index; created on the first write that sets a deadline. */
     private transient volatile ExpiryWheel<K,V> wheel;
 
+    /** Listener registrations; null when there are none (one volatile check per write). */
+    private transient volatile ListenerSupport listeners;
+    /** What clear() reports (decision D6). */
+    private transient volatile ClearEvents clearEvents = ClearEvents.NONE;
+
 
     /* ---------------- Public operations -------------- */
 
@@ -1148,7 +1153,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * timed version below. It backs out before changing anything.
      */
     final V putVal(K key, V value, boolean onlyIfAbsent) {
-        if (defaultTtl != TTL_NEVER || wheel != null)
+        if (defaultTtl != TTL_NEVER || wheel != null || listeners != null)
             return putVal(key, value, onlyIfAbsent, TTL_DEFAULT);
         if (key == null || value == null) throw new NullPointerException();
         int hash = spread(key.hashCode());
@@ -1240,7 +1245,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (ttlCode == TTL_EXPIRED)       // already-past TTL: never inserts (design §6.1)
             return onlyIfAbsent ? get(key) : removeExpiredReturning(key);
         int hash = spread(key.hashCode());
-        ExpiryOp op = beginWrite(ttlCode);
+        WriteOp op = beginWrite(key, ttlCode);
         int dl = newDeadline(op);
         Node<K,V> written = null;
         int expiredFound = 0;
@@ -1250,12 +1255,10 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
             if (tab == null || (n = tab.length) == 0)
                 tab = initTable();
             else if ((f = tabAt(tab, i = (n - 1) & hash)) == null) {
-                Node<K,V> x = new Node<K,V>(hash, key, value);
-                if (dl != 0)
-                    x.deadline = dl;
-                if (casTabAt(tab, i, null, x)) {
+                Node<K,V> x = newNode(hash, key, value, dl);
+                if (insertIntoEmptyBin(tab, i, x, op)) {
                     written = x;
-                    break;                   // no lock when adding to empty bin
+                    break;                   // no bin lock when adding to empty bin
                 }
             }
             else if ((fh = f.hash) == MOVED)
@@ -1273,6 +1276,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 boolean reused = false;
                 synchronized (f) {
                     if (tabAt(tab, i) == f) {
+                        Node<K,V> p = null;
                         if (fh >= 0) {
                             binCount = 1;
                             for (Node<K,V> e = f;; ++binCount) {
@@ -1280,59 +1284,49 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 if (e.hash == hash &&
                                     ((ek = e.key) == key ||
                                      (ek != null && key.equals(ek)))) {
-                                    if (expired(op, e)) {
-                                        setDeadline(e, dl);  // reuse: absent + insert
-                                        e.val = value;
-                                        reused = true;
-                                        expiredFound = 1;
-                                        written = e;
-                                    }
-                                    else {
-                                        oldVal = e.val;
-                                        if (!onlyIfAbsent) {
-                                            setDeadline(e, updatedDeadline(op, e.deadline));
-                                            e.val = value;
-                                            written = e;
-                                        }
-                                    }
+                                    p = e;
                                     break;
                                 }
                                 Node<K,V> pred = e;
                                 if ((e = e.next) == null) {
-                                    Node<K,V> x = new Node<K,V>(hash, key, value);
-                                    if (dl != 0)
-                                        x.deadline = dl;
-                                    pred.next = written = x;
+                                    pred.next = written = newNode(hash, key, value, dl);
+                                    onWrite(op, INS, null, value);
                                     break;
                                 }
                             }
                         }
                         else if (f instanceof TreeBin) {
-                            TreeNode<K,V> p;
                             TreeBin<K,V> t = (TreeBin<K,V>)f;
                             binCount = 2;
-                            if ((p = t.putTreeVal(hash, key, value, dl)) != null) {
-                                if (expired(op, p)) {
-                                    setDeadline(p, dl);
-                                    p.val = value;
-                                    reused = true;
-                                    expiredFound = 1;
-                                    written = p;
-                                }
-                                else {
-                                    oldVal = p.val;
-                                    if (!onlyIfAbsent) {
-                                        setDeadline(p, updatedDeadline(op, p.deadline));
-                                        p.val = value;
-                                        written = p;
-                                    }
-                                }
-                            }
-                            else
+                            if ((p = t.putTreeVal(hash, key, value, dl)) == null) {
                                 written = t.first;
+                                onWrite(op, INS, null, value);
+                            }
                         }
                         else if (f instanceof ReservationNode)
                             throw new IllegalStateException("Recursive update");
+                        if (p != null) {
+                            V pv = p.val;
+                            if (expired(op, p)) {         // absent: reuse the node
+                                setDeadline(p, dl);
+                                p.val = value;
+                                reused = true;
+                                expiredFound = 1;
+                                written = p;
+                                onExpired(op, pv);
+                                onWrite(op, INS, null, value);
+                            }
+                            else {
+                                oldVal = pv;
+                                if (!onlyIfAbsent) {
+                                    setDeadline(p, updatedDeadline(op, p.deadline));
+                                    p.val = value;
+                                    written = p;
+                                    onWrite(op, UPD, pv, value);
+                                }
+                            }
+                        }
+                        lockedHook(op);
                     }
                 }
                 if (binCount != 0) {
@@ -1356,7 +1350,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * expired) and returns its value.
      */
     private V removeExpiredReturning(Object key) {
-        V old = replaceNode(key, null, null);
+        V old = replaceNode(key, null, null, TTL_DEFAULT, true);
         if (old != null)
             countExpired();
         return old;
@@ -1402,7 +1396,8 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      */
     final V replaceNode(Object key, V value, Object cv) {
         // untimed fast path: unmodified JDK code, as for putVal
-        if (wheel != null || (value != null && defaultTtl != TTL_NEVER))
+        if (wheel != null || listeners != null ||
+            (value != null && defaultTtl != TTL_NEVER))
             return replaceNode(key, value, cv, TTL_DEFAULT);
         int hash = spread(key.hashCode());
         for (Node<K,V>[] tab = table;;) {
@@ -1489,16 +1484,27 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * an already-past TTL removes the entry instead.
      */
     final V replaceNode(Object key, V value, Object cv, long ttlCode) {
+        return replaceNode(key, value, cv, ttlCode, false);
+    }
+
+    /**
+     * replaceNode with a TTL code for a replaced value. A matching entry
+     * that has expired counts as absent: it is unlinked (counted as
+     * expired) and the operation does nothing else. A replacement with
+     * an already-past TTL removes the entry instead. asExpiry reports a
+     * removal as DELETED(EXPIRED) (already-past TTLs, design §7.2).
+     */
+    final V replaceNode(Object key, V value, Object cv, long ttlCode,
+                        boolean asExpiry) {
         if (value != null && ttlCode == TTL_EXPIRED) {
-            if (cv == null)
-                return removeExpiredReturning(key);
-            V old = replaceNode(key, null, cv);    // conditional replace: remove if cv matches
+            // conditional or unconditional replace with a past TTL: remove
+            V old = replaceNode(key, null, cv, TTL_DEFAULT, true);
             if (old != null)
                 countExpired();
             return old;
         }
         int hash = spread(key.hashCode());
-        ExpiryOp op = beginWrite(value == null ? TTL_KEEP : ttlCode);
+        WriteOp op = beginWrite(key, value == null ? TTL_KEEP : ttlCode);
         Node<K,V> written = null;
         int expiredFound = 0;
         for (Node<K,V>[] tab = table;;) {
@@ -1523,10 +1529,11 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                     V ev = e.val;
                                     if (expired(op, e)) {      // absent: just unlink
                                         expiredFound = 1;
+                                        onExpired(op, ev);
                                         if (pred != null)
                                             pred.next = e.next;
                                         else
-                                            setTabAt(tab, i, e.next);
+                                            unlinkHead(tab, i, e.next, op);
                                     }
                                     else if (cv == null || cv == ev ||
                                         (ev != null && cv.equals(ev))) {
@@ -1535,11 +1542,18 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                             setDeadline(e, updatedDeadline(op, e.deadline));
                                             e.val = value;
                                             written = e;
+                                            onWrite(op, UPD, ev, value);
                                         }
-                                        else if (pred != null)
-                                            pred.next = e.next;
-                                        else
-                                            setTabAt(tab, i, e.next);
+                                        else {
+                                            if (asExpiry)
+                                                onExpired(op, ev);
+                                            else
+                                                onWrite(op, DEL, ev, null);
+                                            if (pred != null)
+                                                pred.next = e.next;
+                                            else
+                                                unlinkHead(tab, i, e.next, op);
+                                        }
                                     }
                                     break;
                                 }
@@ -1557,8 +1571,9 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 V pv = p.val;
                                 if (expired(op, p)) {
                                     expiredFound = 1;
+                                    onExpired(op, pv);
                                     if (t.removeTreeNode(p))
-                                        setTabAt(tab, i, untreeify(t.first));
+                                        unlinkHead(tab, i, untreeify(t.first), op);
                                 }
                                 else if (cv == null || cv == pv ||
                                     (pv != null && cv.equals(pv))) {
@@ -1567,14 +1582,22 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                         setDeadline(p, updatedDeadline(op, p.deadline));
                                         p.val = value;
                                         written = p;
+                                        onWrite(op, UPD, pv, value);
                                     }
-                                    else if (t.removeTreeNode(p))
-                                        setTabAt(tab, i, untreeify(t.first));
+                                    else {
+                                        if (asExpiry)
+                                            onExpired(op, pv);
+                                        else
+                                            onWrite(op, DEL, pv, null);
+                                        if (t.removeTreeNode(p))
+                                            unlinkHead(tab, i, untreeify(t.first), op);
+                                    }
                                 }
                             }
                         }
                         else if (f instanceof ReservationNode)
                             throw new IllegalStateException("Recursive update");
+                        lockedHook(op);
                     }
                 }
                 if (validated) {
@@ -1598,6 +1621,19 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * Removes all of the mappings from this map.
      */
     public void clear() {
+        ListenerSupport ls = listeners;
+        ClearEvents mode = clearEvents;
+        if (ls != null && mode == ClearEvents.PER_ENTRY) {
+            clearReportingEach(ls);
+            return;
+        }
+        clearSilently();
+        if (ls != null && mode == ClearEvents.CLEARED)
+            fireCleared(ls);
+    }
+
+    /** The JDK clear(). */
+    private void clearSilently() {
         long delta = 0L; // negative number of deletions
         int i = 0;
         Node<K,V>[] tab = table;
@@ -1627,6 +1663,176 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         }
         if (delta != 0L)
             addCount(delta, -1);
+    }
+
+    /**
+     * clear() with ClearEvents.PER_ENTRY: one DELETED per entry, EXPLICIT
+     * for live entries and EXPIRED for entries that had already expired.
+     * Events of a bin are collected under its lock (modes A/D see them
+     * there) and delivered to mode B after it is released.
+     */
+    private void clearReportingEach(ListenerSupport ls) {
+        int nowTick = readTick();
+        long delta = 0L;
+        int i = 0;
+        Node<K,V>[] tab = table;
+        java.util.ArrayList<WriteOp> ops = new java.util.ArrayList<>();
+        while (tab != null && i < tab.length) {
+            int fh;
+            Node<K,V> f = tabAt(tab, i);
+            if (f == null)
+                ++i;
+            else if ((fh = f.hash) == MOVED) {
+                tab = helpTransfer(tab, f);
+                i = 0; // restart
+            }
+            else {
+                ops.clear();
+                synchronized (f) {
+                    if (tabAt(tab, i) == f) {
+                        Node<K,V> p = (fh >= 0 ? f :
+                                       (f instanceof TreeBin) ?
+                                       ((TreeBin<K,V>)f).first : null);
+                        while (p != null) {
+                            --delta;
+                            WriteOp op = new WriteOp();
+                            op.ls = ls;
+                            op.key = p.key;
+                            if (expiredAt(p.deadline, nowTick))
+                                op.expiredOld = p.val;
+                            else
+                                onWrite(op, DEL, p.val, null);
+                            ops.add(op);
+                            p = p.next;
+                        }
+                        for (WriteOp op : ops)      // before the head changes
+                            lockedHook(op);
+                        setTabAt(tab, i++, null);
+                    }
+                }
+                for (WriteOp op : ops)
+                    fireAfter(op);
+            }
+        }
+        if (delta != 0L)
+            addCount(delta, -1);
+    }
+
+    /** ClearEvents.CLEARED: one entriesCleared call per listener. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private void fireCleared(ListenerSupport ls) {
+        for (ListenerSupport.Registration r : ls.everyone()) {
+            try {
+                ((MapListener)r.listener).entriesCleared(this);
+            } catch (RuntimeException ex) {
+                ListenerSupport.LOG.log(System.Logger.Level.WARNING,
+                    "MapListener " + r.listener + " failed in entriesCleared", ex);
+            }
+        }
+    }
+
+    // ---------------- Listener registration (design §7)
+
+    /**
+     * Registers a listener for every entry, with standard events (old and
+     * new values) delivered on the writing thread after the bin lock is
+     * released ({@link Delivery#SYNC_AFTER_LOCK}, decisions D5 and D7).
+     * Registering the same listener again replaces its options. Writes
+     * that started before registration may not be reported.
+     *
+     * @throws NullPointerException if listener is null
+     */
+    public void addMapListener(MapListener<? super K, ? super V> listener) {
+        addMapListener(listener, false, Delivery.SYNC_AFTER_LOCK);
+    }
+
+    /**
+     * Registers a listener for every entry.
+     *
+     * @param lite true to receive events without old and new values
+     * @param delivery when and where the listener runs
+     * @throws NullPointerException if listener or delivery is null
+     * @throws IllegalStateException for {@link Delivery#ASYNC} on a map
+     *         that has no event dispatcher (not created by a CacheFactory)
+     */
+    public void addMapListener(MapListener<? super K, ? super V> listener,
+                               boolean lite, Delivery delivery) {
+        register(null, listener, lite, delivery);
+    }
+
+    /**
+     * Registers a listener for one key, with standard events and
+     * {@link Delivery#SYNC_AFTER_LOCK}.
+     *
+     * @throws NullPointerException if listener or key is null
+     */
+    public void addKeyListener(MapListener<? super K, ? super V> listener, K key) {
+        addKeyListener(listener, key, false, Delivery.SYNC_AFTER_LOCK);
+    }
+
+    /**
+     * Registers a listener for one key.
+     *
+     * @throws NullPointerException if any argument is null
+     * @throws IllegalStateException as for {@link #addMapListener(MapListener, boolean, Delivery)}
+     */
+    public void addKeyListener(MapListener<? super K, ? super V> listener, K key,
+                               boolean lite, Delivery delivery) {
+        if (key == null)
+            throw new NullPointerException();
+        register(key, listener, lite, delivery);
+    }
+
+    /** Removes an all-entries registration of listener, if present. */
+    public void removeMapListener(MapListener<? super K, ? super V> listener) {
+        unregister(null, listener);
+    }
+
+    /** Removes listener's registration for key, if present. */
+    public void removeKeyListener(MapListener<? super K, ? super V> listener, K key) {
+        if (key == null)
+            throw new NullPointerException();
+        unregister(key, listener);
+    }
+
+    /** Sets what clear() reports to listeners (decision D6); default NONE. */
+    public void setClearEvents(ClearEvents mode) {
+        if (mode == null)
+            throw new NullPointerException();
+        clearEvents = mode;
+    }
+
+    /** What clear() reports to listeners. */
+    public ClearEvents getClearEvents() {
+        return clearEvents;
+    }
+
+    private void register(Object key, MapListener<?,?> l, boolean lite, Delivery d) {
+        if (l == null || d == null)
+            throw new NullPointerException();
+        if (d == Delivery.ASYNC)
+            throw new IllegalStateException(
+                "Delivery.ASYNC needs an event dispatcher; create the map with a CacheFactory");
+        ListenerSupport.Registration reg = new ListenerSupport.Registration(l, lite, d);
+        for (;;) {
+            ListenerSupport cur = listeners;
+            ListenerSupport next = (cur == null ? ListenerSupport.EMPTY : cur).with(key, reg);
+            if (U.compareAndSetReference(this, LISTENERS, cur, next))
+                return;
+        }
+    }
+
+    private void unregister(Object key, MapListener<?,?> l) {
+        for (;;) {
+            ListenerSupport cur = listeners;
+            if (cur == null)
+                return;
+            ListenerSupport next = cur.without(key, l);
+            if (next == cur)
+                return;
+            if (U.compareAndSetReference(this, LISTENERS, cur, next.isEmpty() ? null : next))
+                return;
+        }
     }
 
     /**
@@ -1872,6 +2078,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         long now = ticker.read();
         expiryOrigin = now;
         defaultTtl = (dt > 0L && dt < TTL_KEEP) ? dt : TTL_NEVER;
+        clearEvents = ClearEvents.NONE;   // listeners and their settings are not serialized
         long size = 0L;
         boolean timed = false;
         Node<K,V> p = null;
@@ -2135,7 +2342,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (key == null || mappingFunction == null)
             throw new NullPointerException();
         int h = spread(key.hashCode());
-        ExpiryOp op = beginWrite(TTL_DEFAULT);
+        WriteOp op = beginWrite(key, TTL_DEFAULT);
         int dl = newDeadline(op);
         Node<K,V> written = null;
         int expiredFound = 0;
@@ -2153,9 +2360,9 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                         Node<K,V> node = null;
                         try {
                             if ((val = mappingFunction.apply(key)) != null) {
-                                node = new Node<K,V>(h, key, val);
-                                if (dl != 0)
-                                    node.deadline = dl;
+                                node = newNode(h, key, val, dl);
+                                onWrite(op, INS, null, val);
+                                lockedHook(op);   // before the node becomes visible
                             }
                         } finally {
                             setTabAt(tab, i, node);
@@ -2187,23 +2394,26 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 if (e.hash == h &&
                                     ((ek = e.key) == key ||
                                      (ek != null && key.equals(ek)))) {
+                                    V ev = e.val;
                                     if (expired(op, e)) {     // absent: compute
                                         expiredFound = 1;
+                                        onExpired(op, ev);
                                         if ((val = mappingFunction.apply(key)) != null) {
                                             setDeadline(e, dl);
                                             e.val = val;
                                             written = e;
+                                            onWrite(op, INS, null, val);
                                         }
                                         else {
                                             delta = -1;
                                             if (pred != null)
                                                 pred.next = e.next;
                                             else
-                                                setTabAt(tab, i, e.next);
+                                                unlinkHead(tab, i, e.next, op);
                                         }
                                     }
                                     else
-                                        val = e.val;
+                                        val = ev;
                                     break;
                                 }
                                 pred = e;
@@ -2212,10 +2422,8 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                         if (pred.next != null)
                                             throw new IllegalStateException("Recursive update");
                                         added = true;
-                                        Node<K,V> x = new Node<K,V>(h, key, val);
-                                        if (dl != 0)
-                                            x.deadline = dl;
-                                        pred.next = written = x;
+                                        pred.next = written = newNode(h, key, val, dl);
+                                        onWrite(op, INS, null, val);
                                     }
                                     break;
                                 }
@@ -2227,30 +2435,35 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                             TreeNode<K,V> r, p;
                             if ((r = t.root) != null &&
                                 (p = r.findTreeNode(h, key, null)) != null) {
+                                V pv = p.val;
                                 if (expired(op, p)) {
                                     expiredFound = 1;
+                                    onExpired(op, pv);
                                     if ((val = mappingFunction.apply(key)) != null) {
                                         setDeadline(p, dl);
                                         p.val = val;
                                         written = p;
+                                        onWrite(op, INS, null, val);
                                     }
                                     else {
                                         delta = -1;
                                         if (t.removeTreeNode(p))
-                                            setTabAt(tab, i, untreeify(t.first));
+                                            unlinkHead(tab, i, untreeify(t.first), op);
                                     }
                                 }
                                 else
-                                    val = p.val;
+                                    val = pv;
                             }
                             else if ((val = mappingFunction.apply(key)) != null) {
                                 added = true;
                                 t.putTreeVal(h, key, val, dl);
                                 written = t.first;
+                                onWrite(op, INS, null, val);
                             }
                         }
                         else if (f instanceof ReservationNode)
                             throw new IllegalStateException("Recursive update");
+                        lockedHook(op);
                     }
                 }
                 if (binCount != 0) {
@@ -2299,7 +2512,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (key == null || remappingFunction == null)
             throw new NullPointerException();
         int h = spread(key.hashCode());
-        ExpiryOp op = beginWrite(TTL_DEFAULT);
+        WriteOp op = beginWrite(key, TTL_DEFAULT);
         int dl = newDeadline(op);
         Node<K,V> written = null;
         int expiredFound = 0;
@@ -2324,24 +2537,29 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 if (e.hash == h &&
                                     ((ek = e.key) == key ||
                                      (ek != null && key.equals(ek)))) {
+                                    V ev = e.val;
                                     if (expired(op, e)) {      // absent: no call
                                         expiredFound = 1;
+                                        onExpired(op, ev);
                                         val = null;
                                     }
                                     else
-                                        val = remappingFunction.apply(key, e.val);
+                                        val = remappingFunction.apply(key, ev);
                                     if (val != null) {
                                         setDeadline(e, dl);
                                         e.val = val;
                                         written = e;
+                                        onWrite(op, UPD, ev, val);
                                     }
                                     else {
+                                        if (expiredFound == 0)
+                                            onWrite(op, DEL, ev, null);
                                         delta = -1;
                                         Node<K,V> en = e.next;
                                         if (pred != null)
                                             pred.next = en;
                                         else
-                                            setTabAt(tab, i, en);
+                                            unlinkHead(tab, i, en, op);
                                     }
                                     break;
                                 }
@@ -2356,26 +2574,32 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                             TreeNode<K,V> r, p;
                             if ((r = t.root) != null &&
                                 (p = r.findTreeNode(h, key, null)) != null) {
+                                V pv = p.val;
                                 if (expired(op, p)) {
                                     expiredFound = 1;
+                                    onExpired(op, pv);
                                     val = null;
                                 }
                                 else
-                                    val = remappingFunction.apply(key, p.val);
+                                    val = remappingFunction.apply(key, pv);
                                 if (val != null) {
                                     setDeadline(p, dl);
                                     p.val = val;
                                     written = p;
+                                    onWrite(op, UPD, pv, val);
                                 }
                                 else {
+                                    if (expiredFound == 0)
+                                        onWrite(op, DEL, pv, null);
                                     delta = -1;
                                     if (t.removeTreeNode(p))
-                                        setTabAt(tab, i, untreeify(t.first));
+                                        unlinkHead(tab, i, untreeify(t.first), op);
                                 }
                             }
                         }
                         else if (f instanceof ReservationNode)
                             throw new IllegalStateException("Recursive update");
+                        lockedHook(op);
                     }
                 }
                 if (binCount != 0)
@@ -2415,7 +2639,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (key == null || remappingFunction == null)
             throw new NullPointerException();
         int h = spread(key.hashCode());
-        ExpiryOp op = beginWrite(TTL_DEFAULT);
+        WriteOp op = beginWrite(key, TTL_DEFAULT);
         int dl = newDeadline(op);
         Node<K,V> written = null;
         int expiredFound = 0;
@@ -2435,9 +2659,9 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                         try {
                             if ((val = remappingFunction.apply(key, null)) != null) {
                                 delta = 1;
-                                node = new Node<K,V>(h, key, val);
-                                if (dl != 0)
-                                    node.deadline = dl;
+                                node = newNode(h, key, val, dl);
+                                onWrite(op, INS, null, val);
+                                lockedHook(op);   // before the node becomes visible
                             }
                         } finally {
                             setTabAt(tab, i, node);
@@ -2460,22 +2684,31 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 if (e.hash == h &&
                                     ((ek = e.key) == key ||
                                      (ek != null && key.equals(ek)))) {
+                                    V ev = e.val;
                                     boolean exp = expired(op, e);   // expired = absent
-                                    if (exp)
+                                    if (exp) {
                                         expiredFound = 1;
-                                    val = remappingFunction.apply(key, exp ? null : e.val);
+                                        onExpired(op, ev);
+                                    }
+                                    val = remappingFunction.apply(key, exp ? null : ev);
                                     if (val != null) {
                                         setDeadline(e, dl);
                                         e.val = val;
                                         written = e;
+                                        if (exp)
+                                            onWrite(op, INS, null, val);
+                                        else
+                                            onWrite(op, UPD, ev, val);
                                     }
                                     else {
+                                        if (!exp)
+                                            onWrite(op, DEL, ev, null);
                                         delta = -1;
                                         Node<K,V> en = e.next;
                                         if (pred != null)
                                             pred.next = en;
                                         else
-                                            setTabAt(tab, i, en);
+                                            unlinkHead(tab, i, en, op);
                                     }
                                     break;
                                 }
@@ -2486,10 +2719,8 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                         if (pred.next != null)
                                             throw new IllegalStateException("Recursive update");
                                         delta = 1;
-                                        Node<K,V> x = new Node<K,V>(h, key, val);
-                                        if (dl != 0)
-                                            x.deadline = dl;
-                                        pred.next = written = x;
+                                        pred.next = written = newNode(h, key, val, dl);
+                                        onWrite(op, INS, null, val);
                                     }
                                     break;
                                 }
@@ -2504,30 +2735,40 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                             else
                                 p = null;
                             boolean exp = p != null && expired(op, p);
-                            if (exp)
+                            V pv = (p == null) ? null : p.val;
+                            if (exp) {
                                 expiredFound = 1;
-                            V pv = (p == null || exp) ? null : p.val;
-                            val = remappingFunction.apply(key, pv);
+                                onExpired(op, pv);
+                            }
+                            val = remappingFunction.apply(key, exp ? null : pv);
                             if (val != null) {
                                 if (p != null) {
                                     setDeadline(p, dl);
                                     p.val = val;
                                     written = p;
+                                    if (exp)
+                                        onWrite(op, INS, null, val);
+                                    else
+                                        onWrite(op, UPD, pv, val);
                                 }
                                 else {
                                     delta = 1;
                                     t.putTreeVal(h, key, val, dl);
                                     written = t.first;
+                                    onWrite(op, INS, null, val);
                                 }
                             }
                             else if (p != null) {
+                                if (!exp)
+                                    onWrite(op, DEL, pv, null);
                                 delta = -1;
                                 if (t.removeTreeNode(p))
-                                    setTabAt(tab, i, untreeify(t.first));
+                                    unlinkHead(tab, i, untreeify(t.first), op);
                             }
                         }
                         else if (f instanceof ReservationNode)
                             throw new IllegalStateException("Recursive update");
+                        lockedHook(op);
                     }
                 }
                 if (binCount != 0) {
@@ -2567,7 +2808,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (key == null || value == null || remappingFunction == null)
             throw new NullPointerException();
         int h = spread(key.hashCode());
-        ExpiryOp op = beginWrite(TTL_DEFAULT);
+        WriteOp op = beginWrite(key, TTL_DEFAULT);
         int dl = newDeadline(op);
         Node<K,V> written = null;
         int expiredFound = 0;
@@ -2579,10 +2820,8 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
             if (tab == null || (n = tab.length) == 0)
                 tab = initTable();
             else if ((f = tabAt(tab, i = (n - 1) & h)) == null) {
-                Node<K,V> x = new Node<K,V>(h, key, value);
-                if (dl != 0)
-                    x.deadline = dl;
-                if (casTabAt(tab, i, null, x)) {
+                Node<K,V> x = newNode(h, key, value, dl);
+                if (insertIntoEmptyBin(tab, i, x, op)) {
                     delta = 1;
                     val = value;
                     written = x;
@@ -2601,24 +2840,32 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 if (e.hash == h &&
                                     ((ek = e.key) == key ||
                                      (ek != null && key.equals(ek)))) {
-                                    if (expired(op, e)) {      // absent: take value
+                                    V ev = e.val;
+                                    boolean exp = expired(op, e);   // absent: take value
+                                    if (exp) {
                                         expiredFound = 1;
+                                        onExpired(op, ev);
                                         val = value;
                                     }
                                     else
-                                        val = remappingFunction.apply(e.val, value);
+                                        val = remappingFunction.apply(ev, value);
                                     if (val != null) {
                                         setDeadline(e, dl);
                                         e.val = val;
                                         written = e;
+                                        if (exp)
+                                            onWrite(op, INS, null, val);
+                                        else
+                                            onWrite(op, UPD, ev, val);
                                     }
                                     else {
+                                        onWrite(op, DEL, ev, null);
                                         delta = -1;
                                         Node<K,V> en = e.next;
                                         if (pred != null)
                                             pred.next = en;
                                         else
-                                            setTabAt(tab, i, en);
+                                            unlinkHead(tab, i, en, op);
                                     }
                                     break;
                                 }
@@ -2626,10 +2873,8 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 if ((e = e.next) == null) {
                                     delta = 1;
                                     val = value;
-                                    Node<K,V> x = new Node<K,V>(h, key, val);
-                                    if (dl != 0)
-                                        x.deadline = dl;
-                                    pred.next = written = x;
+                                    pred.next = written = newNode(h, key, val, dl);
+                                    onWrite(op, INS, null, val);
                                     break;
                                 }
                             }
@@ -2641,30 +2886,40 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                             TreeNode<K,V> p = (r == null) ? null :
                                 r.findTreeNode(h, key, null);
                             boolean exp = p != null && expired(op, p);
-                            if (exp)
+                            V pv = (p == null) ? null : p.val;
+                            if (exp) {
                                 expiredFound = 1;
+                                onExpired(op, pv);
+                            }
                             val = (p == null || exp) ? value :
-                                remappingFunction.apply(p.val, value);
+                                remappingFunction.apply(pv, value);
                             if (val != null) {
                                 if (p != null) {
                                     setDeadline(p, dl);
                                     p.val = val;
                                     written = p;
+                                    if (exp)
+                                        onWrite(op, INS, null, val);
+                                    else
+                                        onWrite(op, UPD, pv, val);
                                 }
                                 else {
                                     delta = 1;
                                     t.putTreeVal(h, key, val, dl);
                                     written = t.first;
+                                    onWrite(op, INS, null, val);
                                 }
                             }
                             else if (p != null) {
+                                onWrite(op, DEL, pv, null);
                                 delta = -1;
                                 if (t.removeTreeNode(p))
-                                    setTabAt(tab, i, untreeify(t.first));
+                                    unlinkHead(tab, i, untreeify(t.first), op);
                             }
                         }
                         else if (f instanceof ReservationNode)
                             throw new IllegalStateException("Recursive update");
+                        lockedHook(op);
                     }
                 }
                 if (binCount != 0) {
@@ -3247,51 +3502,183 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * operation sets none: then no node can be expired and nothing
      * needs indexing.
      */
-    static final class ExpiryOp {
+    static final class WriteOp {
         int nowTick;        // 0 = untimed operation
         int deadline;       // deadline for entries this operation writes
         boolean keep;       // KEEP_TTL: updates keep the existing deadline
+        // events (design §7); ls == null: nobody listens, nothing recorded
+        ListenerSupport ls;
+        Object key;
+        Object expiredOld;  // value of an expired entry this operation removed or reused
+        int type;           // INS / UPD / DEL, or 0 for no change
+        Object oldV, newV;
+        boolean built;      // events built (once, under the lock or after it)
+        boolean firedLocked; // under-lock delivery done
+        ListenerSupport.Registration[] regs;
+        MapEvent<?,?> e1, e2;   // DELETED(EXPIRED) first, then the operation's own event
     }
 
     /**
      * Resolves a TTL code for a write. Returns null for an untimed
      * operation (the common case for maps without TTLs: no allocation).
      */
-    private ExpiryOp beginWrite(long ttlCode) {
-        // kept under 35 bytecodes so C2 always inlines it: maps without
-        // TTLs never make the out-of-line call
-        return (ttlCode == TTL_DEFAULT && defaultTtl == TTL_NEVER && wheel == null)
-            ? null : beginTimedWrite(ttlCode);
+    private WriteOp beginWrite(Object key, long ttlCode) {
+        // small, so C2 inlines it on hot paths: maps without TTLs and
+        // listeners never make the out-of-line call
+        return (ttlCode == TTL_DEFAULT && defaultTtl == TTL_NEVER &&
+                wheel == null && listeners == null)
+            ? null : beginTimedWrite(key, ttlCode);
     }
 
-    private ExpiryOp beginTimedWrite(long ttlCode) {
+    private WriteOp beginTimedWrite(Object key, long ttlCode) {
         long ttl = (ttlCode == TTL_DEFAULT) ? defaultTtl : ttlCode;
         boolean keep = (ttl == TTL_KEEP);
         if (keep)
             ttl = defaultTtl;
-        if (ttl == TTL_NEVER && wheel == null)
-            return null;            // no entry has a deadline; nothing to check or set
-        ExpiryOp op = new ExpiryOp();
-        long now = ticker.read();
-        op.nowTick = tickAt(now);
+        ListenerSupport ls = listeners;
+        boolean timed = (ttl != TTL_NEVER || wheel != null);
+        if (!timed && ls == null)
+            return null;            // no deadlines, no listeners: nothing to do
+        WriteOp op = new WriteOp();
+        op.ls = ls;
+        op.key = key;
         op.keep = keep;
-        if ((op.deadline = deadlineAt(ttl, now)) != 0)
-            ensureWheel(op.nowTick);
+        if (timed) {
+            long now = ticker.read();
+            op.nowTick = tickAt(now);
+            if ((op.deadline = deadlineAt(ttl, now)) != 0)
+                ensureWheel(op.nowTick);
+        }
         return op;
     }
 
+    static final int INS = MapEvent.ENTRY_INSERTED,
+                     UPD = MapEvent.ENTRY_UPDATED,
+                     DEL = MapEvent.ENTRY_DELETED;
+
+    /** Records the operation's own change (under the bin lock). */
+    static void onWrite(WriteOp op, int type, Object oldV, Object newV) {
+        if (op != null && op.ls != null) {
+            op.type = type;
+            op.oldV = oldV;
+            op.newV = newV;
+        }
+    }
+
+    /** Records that the operation removed or reused an expired entry. */
+    static void onExpired(WriteOp op, Object oldV) {
+        if (op != null && op.ls != null)
+            op.expiredOld = oldV;
+    }
+
+    /**
+     * Last statement inside every bin lock of a write: delivers to mode-A
+     * listeners and (phase 2c) enqueues for mode D, so both see per-key
+     * lock order.
+     */
+    private void lockedHook(WriteOp op) {
+        ListenerSupport ls;
+        if (op != null && (ls = op.ls) != null && ls.hasLocked && !op.firedLocked) {
+            op.firedLocked = true;
+            fireLocked(op);
+        }
+    }
+
+    /**
+     * setTabAt for a change of the bin's head inside its lock. The bin
+     * lock is the head node: once a new head is published, another
+     * thread can lock it and report on the same key, so under-lock
+     * events of this operation are fired first.
+     */
+    private void unlinkHead(Node<K,V>[] tab, int i, Node<K,V> head, WriteOp op) {
+        lockedHook(op);
+        setTabAt(tab, i, head);
+    }
+
+    private void fireLocked(WriteOp op) {
+        if (!buildEvents(op))
+            return;
+        if (op.e1 != null)
+            ListenerSupport.deliver(op.regs, Delivery.SYNC_UNDER_LOCK, op.e1);
+        if (op.e2 != null)
+            ListenerSupport.deliver(op.regs, Delivery.SYNC_UNDER_LOCK, op.e2);
+    }
+
+    /** Mode B: after the bin lock, on this thread, flattened. */
+    private void fireAfter(WriteOp op) {
+        if (op.ls.hasAfter && buildEvents(op))
+            ListenerSupport.deliverAfterLock(op.regs, op.e1, op.e2);
+    }
+
+    /** Builds the operation's events once; false if there are none or no one matches. */
+    private boolean buildEvents(WriteOp op) {
+        if (!op.built) {
+            op.built = true;
+            if (op.expiredOld == null && op.type == 0)
+                return false;
+            ListenerSupport.Registration[] regs = op.ls.match(op.key);
+            if (regs.length == 0)
+                return false;
+            op.regs = regs;
+            @SuppressWarnings("unchecked") K k = (K)op.key;
+            if (op.expiredOld != null) {
+                @SuppressWarnings("unchecked") V ov = (V)op.expiredOld;
+                op.e1 = new MapEvent<K,V>(this, DEL, k, ov, null, MapEvent.Cause.EXPIRED);
+            }
+            if (op.type != 0) {
+                @SuppressWarnings("unchecked") V o = (V)op.oldV;
+                @SuppressWarnings("unchecked") V nv = (V)op.newV;
+                op.e2 = new MapEvent<K,V>(this, op.type, k, o, nv, MapEvent.Cause.EXPLICIT);
+            }
+        }
+        return op.regs != null;
+    }
+
+    /** New node with a deadline (written before the node is published). */
+    static <K,V> Node<K,V> newNode(int hash, K key, V val, int dl) {
+        Node<K,V> x = new Node<K,V>(hash, key, val);
+        if (dl != 0)
+            x.deadline = dl;
+        return x;
+    }
+
+    /**
+     * CAS x into an empty bin. When some listener is delivered under the
+     * lock, x is locked before it becomes visible, so a later operation
+     * on the same key (which must lock x) cannot report first.
+     */
+    private boolean insertIntoEmptyBin(Node<K,V>[] tab, int i, Node<K,V> x, WriteOp op) {
+        ListenerSupport ls;
+        if (op == null || (ls = op.ls) == null) {
+            return casTabAt(tab, i, null, x);
+        }
+        if (!ls.hasLocked) {
+            if (!casTabAt(tab, i, null, x))
+                return false;
+            onWrite(op, INS, null, x.val);
+            return true;
+        }
+        synchronized (x) {
+            if (!casTabAt(tab, i, null, x))
+                return false;
+            onWrite(op, INS, null, x.val);
+            lockedHook(op);
+            return true;
+        }
+    }
+
     /** Deadline for an update of a live entry whose current deadline is d. */
-    static int updatedDeadline(ExpiryOp op, int d) {
+    static int updatedDeadline(WriteOp op, int d) {
         return (op == null) ? 0 : op.keep ? d : op.deadline;
     }
 
     /** Deadline for a new entry, or for an expired one being reused. */
-    static int newDeadline(ExpiryOp op) {
+    static int newDeadline(WriteOp op) {
         return (op == null) ? 0 : op.deadline;
     }
 
     /** True if node e is expired as seen by op. */
-    static boolean expired(ExpiryOp op, Node<?,?> e) {
+    static boolean expired(WriteOp op, Node<?,?> e) {
         return op != null && expiredAt(e.deadline, op.nowTick);
     }
 
@@ -3309,14 +3696,16 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * Completes a write outside the bin lock: indexes the written node,
      * counts entries the write found expired, and runs maintenance if due.
      */
-    private void afterWrite(ExpiryOp op, Node<K,V> written, int expiredFound) {
+    private void afterWrite(WriteOp op, Node<K,V> written, int expiredFound) {
         if (op != null)             // tiny, always inlined
             afterTimedWrite(op, written, expiredFound);
     }
 
-    private void afterTimedWrite(ExpiryOp op, Node<K,V> written, int expiredFound) {
+    private void afterTimedWrite(WriteOp op, Node<K,V> written, int expiredFound) {
+        if (op.ls != null)
+            fireAfter(op);
         ExpiryWheel<K,V> w;
-        if ((w = wheel) != null) {
+        if (op.nowTick != 0 && (w = wheel) != null) {
             if (written != null)
                 file(written);
             if (expiredFound != 0)
@@ -3379,8 +3768,14 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
             maybeDrain(w, tickAt(ticker.read()));
     }
 
-    /** Waits until this thread owns the wheel; returns the previous status. */
+    /**
+     * Waits until this thread owns the wheel; returns the previous status,
+     * or -1 if this thread is already the drainer (a listener called back
+     * into the map during a drain).
+     */
     private static int acquireDrain(ExpiryWheel<?,?> w) {
+        if (w.drainer == Thread.currentThread())
+            return -1;
         for (int spins = 0;; ++spins) {
             int s = w.drainStatus;
             if (s != DRAIN_PROCESSING &&
@@ -3446,6 +3841,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         final long start = (timeBudget > 0L) ? ticker.read() : 0L;
         int visited = 0, expiredN = 0;
         boolean done = true;
+        w.drainer = Thread.currentThread();
         try {
             transferIntake(w);       // O(1) per node, no locks; not budgeted
             for (Node<K,V> r = w.overdue; r != null && r != END; ) {
@@ -3533,6 +3929,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 w.lastDrainedTick = nowTick;
             return true;
         } finally {
+            w.drainer = null;
             ++w.drainRuns;
             w.lastDrainExpired = expiredN;
             if (expiredN != 0)
@@ -3571,6 +3968,13 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
             }
             Node<K,V> live = null;
             boolean removed = false, validated = false;
+            WriteOp op = null;
+            ListenerSupport ls = listeners;
+            if (ls != null) {
+                op = new WriteOp();
+                op.ls = ls;
+                op.key = key;
+            }
             synchronized (f) {
                 if (tabAt(tab, i) == f) {
                     validated = true;
@@ -3581,10 +3985,11 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                             if (e.hash == hash &&
                                 ((ek = e.key) == key || key.equals(ek))) {
                                 if (expiredAt(e.deadline, nowTick)) {
+                                    onExpired(op, e.val);
                                     if (pred != null)
                                         pred.next = e.next;
                                     else
-                                        setTabAt(tab, i, e.next);
+                                        unlinkHead(tab, i, e.next, op);
                                     removed = true;
                                 }
                                 else
@@ -3599,17 +4004,21 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                         if ((root = t.root) != null &&
                             (p = root.findTreeNode(hash, key, null)) != null) {
                             if (expiredAt(p.deadline, nowTick)) {
+                                onExpired(op, p.val);
                                 if (t.removeTreeNode(p))
-                                    setTabAt(tab, i, untreeify(t.first));
+                                    unlinkHead(tab, i, untreeify(t.first), op);
                                 removed = true;
                             }
                             else
                                 live = p;
                         }
                     }
+                    lockedHook(op);
                 }
             }
             if (validated) {
+                if (op != null)
+                    fireAfter(op);
                 if (removed)
                     addCount(-1L, -1);
                 else if (live != null)
@@ -3735,7 +4144,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
             V v = p.val;
             return v != null && removeAsExpired(key);
         }
-        ExpiryOp op = beginWrite(code);
+        WriteOp op = beginWrite(key, code);
         if (op == null)            // EXPIRY_NEVER in a map without TTLs: nothing to clear
             return get(key) != null;
         int hash = spread(key.hashCode());
@@ -3827,7 +4236,8 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         ExpiryWheel<K,V> w;
         if ((w = wheel) == null)
             return 0;
-        acquireDrain(w);
+        if (acquireDrain(w) < 0)
+            return 0;                      // called from a listener inside a drain
         boolean done = false;
         try {
             done = drain(w, tickAt(ticker.read()), budget, 0L);
@@ -3853,6 +4263,8 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if ((w = wheel) == null)
             return Long.MAX_VALUE;
         int prev = acquireDrain(w);
+        if (prev < 0)
+            return 0L;
         try {
             if (prev == DRAIN_REQUIRED)
                 return 0L;
@@ -3931,6 +4343,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         volatile long drainRuns;            // written by the drainer only
         volatile long budgetExhausted;      // written by the drainer only
         int lastDrainExpired;               // drainer only
+        volatile Thread drainer;            // the thread inside drain(), or null
 
         @SuppressWarnings("unchecked")
         ExpiryWheel(int nowTick) {
@@ -7893,6 +8306,8 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         = U.objectFieldOffset(Node.class, "nextExpiry");
     private static final long DEADLINE
         = U.objectFieldOffset(Node.class, "deadline");
+    private static final long LISTENERS
+        = U.objectFieldOffset(ConcurrentHashMap.class, "listeners");
     private static final long INTAKEHEAD
         = U.objectFieldOffset(IntakeHeadValue.class, "head");
     private static final long DRAINSTATUS

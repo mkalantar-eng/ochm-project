@@ -605,6 +605,19 @@ The crossover is roughly where a listener takes longer than about 1 µs. **That 
 
 **Tests:** `ExpiryTest` (26, manual ticker: rounding, D1/KEEP_TTL, never, already-past TTL, every write path on expired entries, views/bulk ops, budgets, re-file, multi-revolution TTLs, resize and tree bins, serialization, a drain triggered inside a compute, the untimed→timed hand-over race, a concurrent stress test) and `DifferentialTest` (300 K random operations vs the JDK map: no TTL, long default TTL, mixed never entries).
 
+### 10.2 Phase 2, step 1 status: events in the map
+
+**Implemented:** `MapListener` (`entryInserted`, `entryUpdated`, `entryDeleted`, `entriesCleared`, `rejectItem`), `MapEvent` (`ENTRY_INSERTED/UPDATED/DELETED`, `Cause.EXPLICIT/EXPIRED`, `isSynthetic`, `isExpired`), `Delivery` (`SYNC_AFTER_LOCK` = mode B, default; `SYNC_UNDER_LOCK` = mode A; `ASYNC` = mode D, step 3), `ClearEvents` (D6), and on the map `addMapListener`, `addKeyListener`, `removeMapListener`, `removeKeyListener`, `setClearEvents`. Registrations are a copy-on-write `ListenerSupport` snapshot; lite registrations get value-less events.
+
+**How it works**
+- Every write records at most two events in its `WriteOp`, under the bin lock: DELETED(EXPIRED) for an expired entry it removed or reused, then its own INSERTED / UPDATED / DELETED. Drains report DELETED(EXPIRED) from `expireKey`; already-past TTLs report DELETED(EXPIRED) (§7.2).
+- **Under-lock hook (modes A and D):** fired as the last step inside the lock, or **before** any change of the bin's head node, whichever comes first. The bin lock *is* the head node: once a new head is published, another thread can lock it and report on the same key. Inserting into an empty bin locks the new node before the CAS publishes it; reservation paths fire before the node becomes visible. This is what gives mode A (and later D) strict per-key order.
+- **Mode B:** delivered after the lock, on the writing thread; events caused by listener writes are queued per thread and delivered after the listener returns (flattening, §7.3).
+- **No listeners:** the untimed JDK fast paths stay; their gates check one more field.
+- A listener that calls `expireNow()` / `nextExpiryDelay()` while the same thread is draining gets 0 instead of waiting for itself.
+
+**Tests:** `EventTest` (17). The key one replays mode-A events from 4+ threads (puts, TTL puts, removes, the compute family, merge, replace, drains) into a model and checks every transition and the final state; with the head-change fix reverted it fails 4 runs out of 5.
+
 ## 11. `CacheFactory`: several independent caches in one application
 
 Modelled on Coherence's `CacheFactory.getCache(name)` and its cache-config name mapping. The factory is an **object, not only a static singleton**, so tests and separate subsystems can each have their own.
