@@ -12,7 +12,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.AfterEach;
@@ -23,12 +22,6 @@ class FactoryTest {
 
     static final long TICK = 1L << 28;
     static final Duration NEVER = ObservableConcurrentHashMap.EXPIRY_NEVER;
-
-    static final class ManualTicker implements Ticker {
-        final AtomicLong now = new AtomicLong(1_000_000_000L);
-        public long read() { return now.get(); }
-        void advance(Duration d) { now.addAndGet(d.toNanos()); }
-    }
 
     final ManualTicker ticker = new ManualTicker();
     final List<CacheFactory> opened = new ArrayList<>();
@@ -52,6 +45,23 @@ class FactoryTest {
     }
 
     // ---- registry
+
+    @Test
+    void listenersSeeTheCacheThroughObservableMap() {
+        CacheFactory f = manual();
+        Cache<String,Integer> c = f.getCache("obs");
+        ObservableMap<String,Integer> asMap = c;            // a Cache is an ObservableMap
+        List<ObservableMap<String,Integer>> sources = new ArrayList<>();
+        asMap.addMapListener(new MapListener<>() {
+            public void entryInserted(MapEvent<String,Integer> e) { sources.add(e.getSource()); }
+            public void cacheDestroyed(ObservableMap<String,Integer> m) { sources.add(m); }
+        }, false, Delivery.SYNC_AFTER_LOCK);
+        c.put("a", 1);
+        f.destroyCache("obs");
+        assertEquals(2, sources.size());
+        assertSame(c, sources.get(0));
+        assertSame(c, sources.get(1));
+    }
 
     @Test
     void sameNameSameInstanceAndCachesAreIndependent() {
@@ -100,7 +110,7 @@ class FactoryTest {
         List<String> got = Collections.synchronizedList(new ArrayList<>());
         c.addMapListener(new MapListener<>() {
             public void entryDeleted(MapEvent<String,Integer> e) { got.add("deleted " + e.getKey()); }
-            public void cacheDestroyed(ObservableConcurrentHashMap<String,Integer> m) { got.add("destroyed"); }
+            public void cacheDestroyed(ObservableMap<String,Integer> m) { got.add("destroyed"); }
         });
         c.put("a", 1);
         c.put("b", 2);

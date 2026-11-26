@@ -1,7 +1,6 @@
 package switchx.research;
 
 import java.time.Duration;
-import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -9,7 +8,7 @@ import java.util.concurrent.TimeUnit;
  * with entry expiry and change events (design §11). Each cache is fully
  * independent: its own table, expiry index, listeners and statistics.
  */
-public interface Cache<K,V> extends ConcurrentMap<K,V> {
+public interface Cache<K,V> extends ObservableMap<K,V> {
 
     String name();
 
@@ -38,12 +37,6 @@ public interface Cache<K,V> extends ConcurrentMap<K,V> {
     long nextExpiryDelay(TimeUnit unit);
     ExpiryStats expiryStats();
 
-    // events (design §7); the one-argument forms use the config's default delivery
-    void addMapListener(MapListener<? super K, ? super V> listener);
-    void addMapListener(MapListener<? super K, ? super V> listener, boolean lite, Delivery delivery);
-    void addKeyListener(MapListener<? super K, ? super V> listener, K key);
-    void addKeyListener(MapListener<? super K, ? super V> listener, K key, boolean lite, Delivery delivery);
-    void removeMapListener(MapListener<? super K, ? super V> listener);
-    void removeKeyListener(MapListener<? super K, ? super V> listener, K key);
-    ClearEvents getClearEvents();
+    // events (design §7): inherited from ObservableMap; the forms without
+    // a Delivery use the configuration's default delivery
 }

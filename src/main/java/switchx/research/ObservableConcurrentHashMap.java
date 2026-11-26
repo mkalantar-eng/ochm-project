@@ -275,7 +275,7 @@ import jdk.internal.vm.annotation.Stable;
  * @param <V> the type of mapped values
  */
 public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
-    implements ConcurrentMap<K,V>, Serializable {
+    implements ObservableMap<K,V>, Serializable {
     @Serial private static final long serialVersionUID = 7249069246763182397L;
 
     /*
@@ -3857,15 +3857,25 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         int s = w.drainStatus, lag = callerDrainLag;
         if (s != DRAIN_PROCESSING &&
             (lag == 0 ? (s == DRAIN_REQUIRED || nowTick > w.lastDrainedTick)
-                      : (nowTick - w.lastDrainedTick >= lag)) &&   // timekeeper fallback
-            U.compareAndSetInt(w, DRAINSTATUS, s, DRAIN_PROCESSING)) {
-            boolean done = false;
-            try {
-                done = drain(w, nowTick, drainNodeBudget, drainTimeBudget);
-            } finally {
-                w.drainStatus = done ? DRAIN_IDLE : DRAIN_REQUIRED;
-            }
+                      : (nowTick - w.lastDrainedTick >= lag)))     // timekeeper fallback
+            claimAndDrain(w, s, nowTick);
+    }
+
+    /**
+     * Claims the wheel (status s -> PROCESSING) and runs one budgeted
+     * drain. Returns 1 if the drain finished, 0 if it left due work, -1
+     * if another thread claimed the wheel first.
+     */
+    private int claimAndDrain(ExpiryWheel<K,V> w, int s, int nowTick) {
+        if (!U.compareAndSetInt(w, DRAINSTATUS, s, DRAIN_PROCESSING))
+            return -1;
+        boolean done = false;
+        try {
+            done = drain(w, nowTick, drainNodeBudget, drainTimeBudget);
+        } finally {
+            w.drainStatus = done ? DRAIN_IDLE : DRAIN_REQUIRED;
         }
+        return done ? 1 : 0;
     }
 
     /**
@@ -3881,16 +3891,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         int nowTick = tickAt(ticker.read());
         int s = w.drainStatus;
         if (s == DRAIN_PROCESSING ||
-            (s != DRAIN_REQUIRED && nowTick <= w.lastDrainedTick) ||
-            !U.compareAndSetInt(w, DRAINSTATUS, s, DRAIN_PROCESSING))
+            (s != DRAIN_REQUIRED && nowTick <= w.lastDrainedTick))
             return false;
-        boolean done = false;
-        try {
-            done = drain(w, nowTick, drainNodeBudget, drainTimeBudget);
-        } finally {
-            w.drainStatus = done ? DRAIN_IDLE : DRAIN_REQUIRED;
-        }
-        return !done;
+        return claimAndDrain(w, s, nowTick) == 0;
     }
 
     /** The tick for read-side expiry checks: the cached one if a timekeeper runs. */
@@ -3900,23 +3903,24 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * For CacheFactory.destroyCache: clears without per-entry events,
-     * tells listeners once, and drops them. With now == false, queued
-     * mode-D events are delivered first (up to 5 s); with now == true
-     * they are discarded and nothing is waited for.
+     * For CacheFactory: clears without per-entry events, tells listeners
+     * once (cacheDestroyed), and drops them. Queued mode-D events are
+     * first waited for (up to 5 s) if waitForQueued, or discarded if
+     * discardQueued; with neither (close(), which flushed once for all
+     * caches) they are left to the dispatcher.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     static final long DESTROY_FLUSH_NANOS = 5_000_000_000L;
 
-    final void destroy(boolean now) {
-        if (now)
+    final void destroy(boolean waitForQueued, boolean discardQueued) {
+        if (discardQueued)
             eventsDiscarded = true;              // before anything else: stop async delivery
         ListenerSupport ls = listeners;
         listeners = null;
         clearSilently();
         if (ls != null) {
             EventDispatcher d;
-            if (!now && ls.hasAsync && (d = dispatcher) != null)
+            if (waitForQueued && ls.hasAsync && (d = dispatcher) != null)
                 d.flush(DESTROY_FLUSH_NANOS);    // queued events first, then cacheDestroyed
             for (ListenerSupport.Registration r : ls.everyone()) {
                 try {

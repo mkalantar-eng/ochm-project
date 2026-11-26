@@ -43,26 +43,24 @@ final class ListenerSupport {
     private ListenerSupport(Registration[] all, Map<Object, Registration[]> byKey) {
         this.all = all;
         this.byKey = byKey;
-        boolean under = false, after = false, async = false;
-        for (Registration r : all) {
-            switch (r.delivery) {
-                case SYNC_AFTER_LOCK -> after = true;
-                case SYNC_UNDER_LOCK -> under = true;
-                case ASYNC -> async = true;
-            }
-        }
+        int modes = modesOf(all);                 // bit per Delivery ordinal
         for (Registration[] rs : byKey.values())
-            for (Registration r : rs) {
-                switch (r.delivery) {
-                    case SYNC_AFTER_LOCK -> after = true;
-                    case SYNC_UNDER_LOCK -> under = true;
-                    case ASYNC -> async = true;
-                }
-            }
-        this.hasLocked = under || async;
-        this.hasAfter = after;
-        this.hasUnderLock = under;
-        this.hasAsync = async;
+            modes |= modesOf(rs);
+        this.hasAfter = (modes & bit(Delivery.SYNC_AFTER_LOCK)) != 0;
+        this.hasUnderLock = (modes & bit(Delivery.SYNC_UNDER_LOCK)) != 0;
+        this.hasAsync = (modes & bit(Delivery.ASYNC)) != 0;
+        this.hasLocked = hasUnderLock || hasAsync;
+    }
+
+    private static int bit(Delivery d) {
+        return 1 << d.ordinal();
+    }
+
+    private static int modesOf(Registration[] regs) {
+        int m = 0;
+        for (Registration r : regs)
+            m |= bit(r.delivery);
+        return m;
     }
 
     /** True if some registration in regs uses the given mode. */

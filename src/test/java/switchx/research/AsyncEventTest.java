@@ -22,26 +22,6 @@ class AsyncEventTest {
 
     static final Duration WAIT = Duration.ofSeconds(10);
 
-    static final class ManualTicker implements Ticker {
-        final AtomicLong now = new AtomicLong(1_000_000_000L);
-        public long read() { return now.get(); }
-        void advance(Duration d) { now.addAndGet(d.toNanos()); }
-    }
-
-    /** Records "I k old->new @thread" lines. */
-    static class Recorder<K,V> implements MapListener<K,V> {
-        final List<String> events = Collections.synchronizedList(new ArrayList<>());
-        final List<String> threads = Collections.synchronizedList(new ArrayList<>());
-        void add(String t, MapEvent<K,V> e) {
-            events.add(t + " " + e.getKey() + " " + e.getOldValue() + "->" + e.getNewValue()
-                       + (e.isExpired() ? " expired" : ""));
-            threads.add(Thread.currentThread().getName());
-        }
-        public void entryInserted(MapEvent<K,V> e) { add("I", e); }
-        public void entryUpdated(MapEvent<K,V> e)  { add("U", e); }
-        public void entryDeleted(MapEvent<K,V> e)  { add("D", e); }
-    }
-
     final ManualTicker ticker = new ManualTicker();
     final List<CacheFactory> opened = new ArrayList<>();
 
@@ -243,7 +223,7 @@ class AsyncEventTest {
         ticker.advance(Duration.ofSeconds(2));
         f.runTimekeeper();                          // drains on this thread, delivers on a dispatcher
         assertTrue(f.flushEvents(WAIT));
-        assertEquals(List.of("I a null->1", "D a 1->null expired"), r.events);
+        assertEquals(List.of("I a null->1", "D(X) a 1->null"), r.events);
         assertTrue(r.threads.get(1).startsWith("exp-events-"));
     }
 
@@ -312,7 +292,7 @@ class AsyncEventTest {
                 try { Thread.sleep(20); } catch (InterruptedException ex) { throw new RuntimeException(ex); }
                 got.add("I " + e.getKey());
             }
-            public void cacheDestroyed(ObservableConcurrentHashMap<Integer,Integer> m) { got.add("destroyed"); }
+            public void cacheDestroyed(ObservableMap<Integer,Integer> m) { got.add("destroyed"); }
         }, false, Delivery.ASYNC);
         for (int i = 0; i < 5; i++)
             c.put(i, i);
@@ -335,7 +315,7 @@ class AsyncEventTest {
                 }
                 got.add("I " + e.getKey());
             }
-            public void cacheDestroyed(ObservableConcurrentHashMap<Integer,Integer> m) { got.add("destroyed"); }
+            public void cacheDestroyed(ObservableMap<Integer,Integer> m) { got.add("destroyed"); }
         }, false, Delivery.ASYNC);
         for (int i = 0; i < 5; i++)
             c.put(i, i);
@@ -423,7 +403,7 @@ class AsyncEventTest {
         Map<Integer,Integer> model = new java.util.concurrent.ConcurrentHashMap<>();
         Map<Integer,String> keyThread = new java.util.concurrent.ConcurrentHashMap<>();
         List<String> violations = Collections.synchronizedList(new ArrayList<>());
-        java.util.concurrent.atomic.AtomicLong delivered = new java.util.concurrent.atomic.AtomicLong();
+        AtomicLong delivered = new AtomicLong();
         c.addMapListener(new MapListener<Integer,Integer>() {
             void thread(Integer k) {
                 delivered.incrementAndGet();

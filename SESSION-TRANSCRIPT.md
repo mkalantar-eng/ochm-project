@@ -824,9 +824,26 @@ mvn -q test                    # 79 tests: ExpiryTest 26, DifferentialTest 3, Ev
 
 ---
 
+## 32. Code review
+
+> **User:** review the current work done until here, is there any need to refactor the code. only tell me do not change anything
+
+**Assistant (no changes made):** no refactor needed before continuing. Recommended: (1) a small `ObservableMap` interface so listener callbacks do not expose the implementation class; (2) `close()` flushing once instead of up to 5 s per cache; (3) one helper for the duplicated drain-claim code; (4) replace an empty-statement branch in `EventDispatcher.run`; (5) one helper for the duplicated mode switch in `ListenerSupport`; (6) precompute merged per-key registration arrays (only if per-key listeners become common); (7) shared test helpers (`ManualTicker` ×4, `Recorder` ×2); (8) optional: move the wheel into its own class, worth it only for merging future JDK changes. Leave as is: the untimed/timed write-path copies, the compute-family structure, `WriteOp` as the queue item, plain factory fields.
+
+---
+
+## 33. Refactoring 1–5 and 7
+
+> **User:** do 1 to 5 and 7, then commit
+
+*Added public `ObservableMap` (implemented by the map, extended by `Cache`; `MapEvent.getSource()`, `entriesCleared`, `cacheDestroyed` now use it); `close()` flushes once; `claimAndDrain` helper; `EventDispatcher.deliver(op)`; `ListenerSupport` mode bits helper; shared test `ManualTicker` and `Recorder`; new test `listenersSeeTheCacheThroughObservableMap`. Design §10.5. 80 tests pass, 3 runs. Committed.*
+
+---
+
 ## Appendix: open items at the end of the session
 
 - **Waiting for the user** to name the next step (§28).
+- Review items not done (§32): 6 (precomputed per-key registration arrays), 8 (wheel in its own class).
 - Phase 3 candidates (design §10): filter registration, `ExpiryPolicy`, expired-node dropping and copy-filing in `transfer`, optional `TimedNode` (removes the +8 B/node write cost), hierarchical wheel, mode C (user `Executor`), `entriesExpired(List)` batching.
 - Not done in phase 2: per-cache `keyType`/`valueType` checks; `ExpiryScheduler`/pacer for standalone maps (§5.4).
 - Benchmarks not yet run: cached tick vs `System.nanoTime()` on reads of TTL entries (design benchmark 2); B vs D listener crossover (§7.5, estimated ~1 µs).

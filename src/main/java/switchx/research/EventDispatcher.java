@@ -221,6 +221,20 @@ final class EventDispatcher {
         }
     }
 
+    /**
+     * Delivers one write's events (DELETED(EXPIRED) first, then its own)
+     * to its mode-D registrations, unless its cache was killed by
+     * destroyCacheNow, whose queued events are dropped.
+     */
+    private static void deliver(ObservableConcurrentHashMap.WriteOp op) {
+        MapEvent<?,?> e1 = op.e1, e2 = op.e2;
+        ObservableConcurrentHashMap<?,?> map = (e1 != null ? e1 : e2).map();
+        if (e1 != null && !map.eventsDiscarded)
+            ListenerSupport.deliver(op.regs, Delivery.ASYNC, e1);
+        if (e2 != null && !map.eventsDiscarded)
+            ListenerSupport.deliver(op.regs, Delivery.ASYNC, e2);
+    }
+
     private void run(Lane lane) {
         int idle = 0;
         for (;;) {
@@ -228,14 +242,7 @@ final class EventDispatcher {
             if (item != null) {
                 idle = 0;
                 try {
-                    ObservableConcurrentHashMap.WriteOp op = (ObservableConcurrentHashMap.WriteOp) item;
-                    MapEvent<?,?> any = (op.e1 != null) ? op.e1 : op.e2;
-                    if (any != null && any.getSource().eventsDiscarded)
-                        ;                           // cache killed by destroyCacheNow: drop
-                    else if (op.e1 != null)
-                        ListenerSupport.deliver(op.regs, Delivery.ASYNC, op.e1);
-                    if (op.e2 != null && !any.getSource().eventsDiscarded)
-                        ListenerSupport.deliver(op.regs, Delivery.ASYNC, op.e2);
+                    deliver((ObservableConcurrentHashMap.WriteOp) item);
                 } catch (Throwable ex) {         // never let the lane die
                     LOG.log(System.Logger.Level.ERROR, "event delivery failed", ex);
                 }

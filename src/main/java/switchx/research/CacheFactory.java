@@ -117,7 +117,7 @@ public final class CacheFactory implements AutoCloseable {
             throw new IllegalStateException("cache '" + name + "' exists with a different configuration: "
                                             + c.config());
         if (closed) {                       // raced with close()
-            destroy(c);
+            destroy(c, false, false);
             throw new IllegalStateException("CacheFactory '" + config.name() + "' is closed");
         }
         return c;
@@ -167,7 +167,7 @@ public final class CacheFactory implements AutoCloseable {
     public void destroyCache(String name) {
         CacheImpl<?,?> c = caches.remove(name);
         if (c != null)
-            destroy(c, false);
+            destroy(c, true, false);
     }
 
     /**
@@ -181,24 +181,20 @@ public final class CacheFactory implements AutoCloseable {
     public void destroyCacheNow(String name) {
         CacheImpl<?,?> c = caches.remove(name);
         if (c != null)
-            destroy(c, true);
+            destroy(c, false, true);
     }
 
-    private void destroy(CacheImpl<?,?> c) {
-        destroy(c, false);
-    }
-
-    private void destroy(CacheImpl<?,?> c, boolean now) {
+    private void destroy(CacheImpl<?,?> c, boolean waitForQueued, boolean discardQueued) {
         caches.remove(c.name(), c);
         timed.remove(c);
-        c.markDestroyed(now);
+        c.markDestroyed(waitForQueued, discardQueued);
     }
 
     /**
      * Destroys every cache and stops the factory's threads. Events already
-     * queued for {@link Delivery#ASYNC} listeners are delivered first
-     * (each destroyed cache waits up to 5 s for its queued events).
-     * Idempotent.
+     * queued for {@link Delivery#ASYNC} listeners are delivered first: one
+     * wait of up to 5 s for all caches together, then each cache's
+     * listeners get {@code cacheDestroyed}. Idempotent.
      */
     @Override
     public void close() {
@@ -220,9 +216,11 @@ public final class CacheFactory implements AutoCloseable {
                 Thread.currentThread().interrupt();
             }
         }
+        if (d != null)
+            d.flush(ObservableConcurrentHashMap.DESTROY_FLUSH_NANOS);   // once, for every cache
         List<CacheImpl<?,?>> all = new ArrayList<>(caches.values());
         for (CacheImpl<?,?> c : all)
-            destroy(c);
+            destroy(c, false, false);
         if (d != null)
             d.shutdown(5_000_000_000L);
     }

@@ -16,7 +16,6 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.Test;
 
@@ -25,13 +24,6 @@ class ExpiryTest {
     /** One expiry tick: 2^28 ns, about 268 ms. */
     static final long TICK = 1L << 28;
     static final Duration NEVER = ObservableConcurrentHashMap.EXPIRY_NEVER;
-
-    static final class ManualTicker implements Ticker {
-        final AtomicLong now = new AtomicLong(1_000_000_000L);
-        public long read() { return now.get(); }
-        void advance(long nanos) { now.addAndGet(nanos); }
-        void advance(Duration d) { advance(d.toNanos()); }
-    }
 
     final ManualTicker ticker = new ManualTicker();
 

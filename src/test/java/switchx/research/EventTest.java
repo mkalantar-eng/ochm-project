@@ -18,7 +18,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -26,35 +25,6 @@ import org.junit.jupiter.api.Timeout;
 class EventTest {
 
     static final Duration NEVER = ObservableConcurrentHashMap.EXPIRY_NEVER;
-
-    static final class ManualTicker implements Ticker {
-        final AtomicLong now = new AtomicLong(1_000_000_000L);
-        public long read() { return now.get(); }
-        void advance(Duration d) { now.addAndGet(d.toNanos()); }
-    }
-
-    /** Records events as compact strings, e.g. "I k null->1", "D(X) k 1->null". */
-    static final class Recorder<K,V> implements MapListener<K,V> {
-        final List<String> events = Collections.synchronizedList(new ArrayList<>());
-        final List<MapEvent<K,V>> raw = Collections.synchronizedList(new ArrayList<>());
-        int cleared;
-        void add(String t, MapEvent<K,V> e) {
-            raw.add(e);
-            events.add(t + (e.isExpired() ? "(X)" : "") + " " + e.getKey() + " "
-                       + e.getOldValue() + "->" + e.getNewValue());
-        }
-        public void entryInserted(MapEvent<K,V> e) { add("I", e); }
-        public void entryUpdated(MapEvent<K,V> e)  { add("U", e); }
-        public void entryDeleted(MapEvent<K,V> e)  { add("D", e); }
-        public void entriesCleared(ObservableConcurrentHashMap<K,V> m) { cleared++; }
-        List<String> take() {
-            synchronized (events) {
-                List<String> r = new ArrayList<>(events);
-                events.clear();
-                return r;
-            }
-        }
-    }
 
     final ManualTicker ticker = new ManualTicker();
 

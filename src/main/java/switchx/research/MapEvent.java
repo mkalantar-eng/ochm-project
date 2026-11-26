@@ -3,7 +3,7 @@ package switchx.research;
 import java.util.Objects;
 
 /**
- * A change to one entry of a {@link ObservableConcurrentHashMap}. Lite
+ * A change to one entry of an {@link ObservableMap}. Lite
  * registrations receive events whose old and new values are null.
  */
 public final class MapEvent<K,V> {
@@ -45,7 +45,11 @@ public final class MapEvent<K,V> {
         return new MapEvent<>(source, id, key, null, null, cause);
     }
 
-    public ObservableConcurrentHashMap<K,V> getSource() { return source; }
+    /** The map that changed. */
+    public ObservableMap<K,V> getSource() { return source; }
+
+    /** The implementation behind getSource(), for this package. */
+    ObservableConcurrentHashMap<K,V> map() { return source; }
     /** {@link #ENTRY_INSERTED}, {@link #ENTRY_UPDATED} or {@link #ENTRY_DELETED}. */
     public int getId() { return id; }
     public K getKey() { return key; }

@@ -53,9 +53,9 @@ final class CacheImpl<K,V> extends ObservableConcurrentHashMap<K,V> implements C
         addKeyListener(listener, key, false, config.defaultDelivery());
     }
 
-    void markDestroyed(boolean now) {
+    void markDestroyed(boolean waitForQueued, boolean discardQueued) {
         destroyed = true;
-        destroy(now);
+        destroy(waitForQueued, discardQueued);
     }
 
     /** Caches belong to their factory; copy into a plain map to serialize contents. */
