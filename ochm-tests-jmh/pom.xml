@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.ochm</groupId>
+    <artifactId>ochm-project</artifactId>
+    <version>1.0-SNAPSHOT</version>
+  </parent>
+
+  <!--
+    JMH benchmarks (org.ochm.bench): ochm against the JDK ConcurrentHashMap, Caffeine and
+    Coherence CE, plus the churn and footprint runners. Not unit tests: run them with ./bench.sh.
+    The benchmarks are main sources (the usual layout for a JMH module), so the JMH annotation
+    processor runs on the main compile.
+  -->
+  <artifactId>ochm-tests-jmh</artifactId>
+  <name>ochm-tests-jmh</name>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.ochm</groupId>
+      <artifactId>ochm</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.openjdk.jmh</groupId>
+      <artifactId>jmh-core</artifactId>
+      <version>${jmh.version}</version>
+    </dependency>
+    <!-- Counterparts for the comparison benchmarks (Maps, CacheAdapters) -->
+    <dependency>
+      <groupId>com.github.ben-manes.caffeine</groupId>
+      <artifactId>caffeine</artifactId>
+      <version>${caffeine.version}</version>
+    </dependency>
+    <dependency>
+      <groupId>com.oracle.coherence.ce</groupId>
+      <artifactId>coherence</artifactId>
+      <version>${coherence.version}</version>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <!-- JMH generates the benchmark stubs and META-INF/BenchmarkList at compile time -->
+          <annotationProcessorPaths>
+            <path>
+              <groupId>org.openjdk.jmh</groupId>
+              <artifactId>jmh-generator-annprocess</artifactId>
+              <version>${jmh.version}</version>
+            </path>
+          </annotationProcessorPaths>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

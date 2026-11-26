@@ -1,0 +1,42 @@
+package org.ochm;
+
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * A named cache created by a {@link CacheFactory}: a {@link ObservableConcurrentHashMap}
+ * with entry expiry and change events (design §11). Each cache is fully
+ * independent: its own table, expiry index, listeners and statistics.
+ */
+public interface Cache<K,V> extends ObservableMap<K,V> {
+
+    String name();
+
+    CacheFactory factory();
+
+    CacheConfig<K,V> config();
+
+    /** True once {@link CacheFactory#destroyCache} or {@link CacheFactory#close} removed it. */
+    boolean isDestroyed();
+
+    CacheStats stats();
+
+    /** The number of mappings as a long (may include expired entries not yet removed). */
+    long mappingCount();
+
+    // expiry (design §6)
+    V put(K key, V value, Duration ttl);
+    V putIfAbsent(K key, V value, Duration ttl);
+    V replace(K key, V value, Duration ttl);
+    boolean replace(K key, V oldValue, V newValue, Duration ttl);
+    Duration getTtl(Object key);
+    boolean setTtl(K key, Duration ttl);
+    Duration defaultTtl();
+    int expireNow();
+    int expireNow(int budget);
+    long nextExpiryDelay(TimeUnit unit);
+    ExpiryStats expiryStats();
+
+    // events (design §7): inherited from ObservableMap; the forms without
+    // a Delivery use the configuration's default delivery
+}

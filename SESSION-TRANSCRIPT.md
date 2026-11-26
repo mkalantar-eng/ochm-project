@@ -1055,6 +1055,39 @@ Design §10.11; results in `docs/bench-results/2026-11-26-absent-hit-precheck/`.
 
 Committed.
 
+## 44. Package `org.ochm`; benchmarks in their own module `ochm-tests-jmh`
+
+*"change the package name to org.ochm in all modules. i suggest to move non-unit tests to their separate module for example ochm-tests-jmh"*
+
+**Packages and coordinates:**
+- `switchx.research` → `org.ochm`, `.bench` → `org.ochm.bench`, `.samples` → `org.ochm.samples`. Directories moved with `git mv`, so history is kept.
+- Maven groupId `switchx.research` → `org.ochm`, to match.
+
+**New module `ochm-tests-jmh`:**
+- Contains the JMH benchmarks, the runners (`CompareRunner`, `CacheCompareRunner`, `CacheChurnRunner`, `CacheFootprintRunner`) and `bench.sh`.
+- The benchmarks are main sources (the usual JMH module layout), so the annotation processor runs on the main compile.
+- `jmh-core`, Caffeine and Coherence are this module's dependencies only. `ochm` now has none besides JUnit for its tests.
+- `bench.sh` builds `ochm` and the benchmarks in one reactor run, so the classpath is the fresh `ochm` jar. Results go to `ochm-tests-jmh/target/jmh-results`.
+- The benchmarks use only public API (checked), so they needed no changes beyond the package name.
+
+**Unchanged on purpose:**
+- `ochm` keeps its JUnit tests: unit, randomized differential, and async/factory tests.
+- The benchmarks' implementation label `switchx` was kept at first, so the committed result files would remain comparable.
+
+**Checks:**
+- `mvn clean test` from the root: all four reactor projects build; 86 ochm and 19 samples tests pass.
+- `bench.sh -l` lists the benchmarks, and short smoke runs of the standard, cache and footprint modes work.
+- `run.sh` still runs the demos.
+
+**Docs:** design-doc layout note and root README updated. Older sections and the historical result READMEs keep the old names and paths.
+
+*"rename the label to ochm then commit everything"*
+
+- The benchmarks' implementation label `switchx` is now `ochm`: `Maps.OCHM`, `-p impl=ochm`, columns `ochm` and `ochm -RestrictContended`, and `ochmMap` in `IterationBenchmark`.
+- Result files committed earlier still say `switchx` for the same implementation; the design-doc layout note says so.
+- Rebuilt and smoke-tested (`ReadBenchmark.getHit`, `-p impl=ochm`).
+- Committed together with §44.
+
 ---
 
 ## Appendix: open items at the end of the session

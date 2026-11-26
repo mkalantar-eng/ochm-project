@@ -2,9 +2,12 @@
 
 Status: **decisions confirmed (§13)**; phase 1 (expiry core) implemented on branch `expiry-events` (§10.1). Base: `switchx.research.ConcurrentHashMap` (JDK 25 CHM fork, branch `perf-benchmarks`), **renamed `switchx.research.ObservableConcurrentHashMap` on 2026-11-26** so it no longer shares its simple name with `java.util.concurrent.ConcurrentHashMap`; earlier sections keep the old name where they describe history.
 
-**Layout (since 2026-11-26):** Maven project `ochm-project` with two modules.
-- `ochm`: the library, its tests and benchmarks. Benchmark paths and commands in this document (`src/...`, `./bench.sh`, `target/jmh-results`) are now under `ochm/`.
-- `ochm-samples`: real-world usage samples.
+**Layout (since 2026-11-26):** Maven project `ochm-project`, package `org.ochm` (was `switchx.research`), with three modules.
+- `ochm`: the library and its unit tests.
+- `ochm-samples`: real-world usage samples (`org.ochm.samples`).
+- `ochm-tests-jmh`: the benchmarks and runners (`org.ochm.bench`). Benchmark paths and commands in this document (`src/test/java/.../bench`, `./bench.sh`, `target/jmh-results`) are now under `ochm-tests-jmh/` (sources in `src/main/java/org/ochm/bench`).
+
+Earlier sections keep the old names where they describe history. The benchmarks' implementation label is now `ochm` (`-p impl=ochm`, column `ochm`); result files and sections before 2026-11-26 evening call the same implementation `switchx`.
 
 ## 0. Scope
 

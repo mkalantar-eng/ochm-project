@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the ochm samples (switchx.research.samples.Demos) on the real clock.
+# Runs the ochm samples (org.ochm.samples.Demos) on the real clock.
 #
 #   ./run.sh                    # all samples
 #   ./run.sh sessions dedup     # some: sessions ratelimit readthrough dedup index changefeed
@@ -34,4 +34,4 @@ exec "$JAVA_HOME/bin/java" \
   --add-exports java.base/jdk.internal.util=ALL-UNNAMED \
   --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED \
   --add-exports java.base/jdk.internal.access=ALL-UNNAMED \
-  -cp "target/classes:$(cat target/samples.classpath)" switchx.research.samples.Demos "$@"
+  -cp "target/classes:$(cat target/samples.classpath)" org.ochm.samples.Demos "$@"

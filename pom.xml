@@ -6,9 +6,9 @@
 
   <!--
     ochm-project: ObservableConcurrentHashMap (a JDK 25 ConcurrentHashMap fork with
-    per-entry expiry and map events) and real-world usage samples.
+    per-entry expiry and map events), real-world usage samples, and JMH benchmarks.
   -->
-  <groupId>switchx.research</groupId>
+  <groupId>org.ochm</groupId>
   <artifactId>ochm-project</artifactId>
   <version>1.0-SNAPSHOT</version>
   <packaging>pom</packaging>
@@ -16,6 +16,7 @@
   <modules>
     <module>ochm</module>
     <module>ochm-samples</module>
+    <module>ochm-tests-jmh</module>
   </modules>
 
   <properties>
@@ -43,7 +44,7 @@
   <dependencyManagement>
     <dependencies>
       <dependency>
-        <groupId>switchx.research</groupId>
+        <groupId>org.ochm</groupId>
         <artifactId>ochm</artifactId>
         <version>${project.version}</version>
       </dependency>

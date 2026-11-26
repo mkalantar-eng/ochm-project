@@ -7,8 +7,9 @@ and event threads.
 
 | Module | What |
 |---|---|
-| [`ochm`](ochm) | The library (`switchx.research`), its tests, and the JMH benchmarks against the JDK map, Caffeine 3.3.1 and Coherence CE 26.1 (`ochm/bench.sh`). No runtime dependencies. |
-| [`ochm-samples`](ochm-samples) | Real-world usage samples, each with a test and a live demo (`ochm-samples/run.sh`). |
+| [`ochm`](ochm) | The library (package `org.ochm`) and its unit tests. No runtime dependencies. |
+| [`ochm-samples`](ochm-samples) | Real-world usage samples (`org.ochm.samples`), each with a test and a live demo (`ochm-samples/run.sh`). |
+| [`ochm-tests-jmh`](ochm-tests-jmh) | JMH benchmarks and runners (`org.ochm.bench`): ochm against the JDK map, Caffeine 3.3.1 and Coherence CE 26.1, expiry churn, memory per entry (`ochm-tests-jmh/bench.sh`). |
 | [`docs`](docs) | Design document (`docs/expiry-design.md`; §14 is a plain-language summary) and benchmark results (`docs/bench-results/`). |
 
 ## Build
@@ -16,9 +17,9 @@ and event threads.
 Needs **JDK 25** (ochm uses `java.base` internals; the build adds the required `--add-exports`).
 
 ```bash
-mvn test                      # both modules: library tests and samples' tests
+mvn test                      # all modules: library and samples' tests (compiles the benchmarks)
 ochm-samples/run.sh           # the sample demos
-ochm/bench.sh --quick         # a quick benchmark pass (see the script header for modes)
+ochm-tests-jmh/bench.sh --quick   # a quick benchmark pass (see the script header for modes)
 ```
 
 Every JVM that loads ochm needs:

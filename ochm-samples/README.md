@@ -2,7 +2,7 @@
 
 Real-world uses of `ObservableConcurrentHashMap` (ochm). Each sample is a small, self-contained
 class with a deterministic test (`src/test`, manual clock), and a live demo in
-`switchx.research.samples.Demos`.
+`org.ochm.samples.Demos`.
 
 ```bash
 ./run.sh                    # all demos, real clock, TTLs of a few seconds
@@ -12,12 +12,12 @@ mvn -pl ochm-samples -am test   # from the project root: the samples' tests
 
 | Sample | Real-world problem | ochm features it shows |
 |---|---|---|
-| [`sessions/SessionStore`](src/main/java/switchx/research/samples/sessions/SessionStore.java) | Web sessions with an idle timeout; clean up (audit, release locks) when a session ends | sliding expiry with `setTtl`; `entryDeleted` tells logout (`EXPLICIT`) from timeout (`EXPIRED`); `ASYNC` listener keeps cleanup off the request thread |
-| [`ratelimit/FixedWindowRateLimiter`](src/main/java/switchx/research/samples/ratelimit/FixedWindowRateLimiter.java) | N requests per client per window (API keys, login attempts) | atomic `merge` per counter; default TTL lets old windows expire by themselves; standalone map, no factory or threads |
-| [`readthrough/ProductCatalog`](src/main/java/switchx/research/samples/readthrough/ProductCatalog.java) | Cache in front of a slow database or REST service | `computeIfAbsent` loads once per key under a stampede; lock-free hits; TTL freshness; negative caching with a shorter `setTtl`; invalidation |
-| [`dedup/IdempotentConsumer`](src/main/java/switchx/research/samples/dedup/IdempotentConsumer.java) | Exactly-once processing over an at-least-once broker (Kafka, SQS, webhooks) | `putIfAbsent` claim; dedup window by TTL; `replace(..., KEEP_TTL)` keeps the window anchored at the first delivery; failure releases the claim |
-| [`index/OrderStore`](src/main/java/switchx/research/samples/index/OrderStore.java) | Secondary index (orders by customer) that never drifts from the primary map | `SYNC_UNDER_LOCK` listener: per-key event order; inserts, updates, removals and expiry all maintain the index |
-| [`changefeed/PriceFeedPublisher`](src/main/java/switchx/research/samples/changefeed/PriceFeedPublisher.java) | Stream every change to subscribers (bus, WebSocket, search index) without slowing writers | `ASYNC` delivery with per-key order; stale quotes expire into "delisted" messages; bounded queues reject instead of blocking, `rejectItem` + `resync()` repairs gaps through the ordered queue |
+| [`sessions/SessionStore`](src/main/java/org/ochm/samples/sessions/SessionStore.java) | Web sessions with an idle timeout; clean up (audit, release locks) when a session ends | sliding expiry with `setTtl`; `entryDeleted` tells logout (`EXPLICIT`) from timeout (`EXPIRED`); `ASYNC` listener keeps cleanup off the request thread |
+| [`ratelimit/FixedWindowRateLimiter`](src/main/java/org/ochm/samples/ratelimit/FixedWindowRateLimiter.java) | N requests per client per window (API keys, login attempts) | atomic `merge` per counter; default TTL lets old windows expire by themselves; standalone map, no factory or threads |
+| [`readthrough/ProductCatalog`](src/main/java/org/ochm/samples/readthrough/ProductCatalog.java) | Cache in front of a slow database or REST service | `computeIfAbsent` loads once per key under a stampede; lock-free hits; TTL freshness; negative caching with a shorter `setTtl`; invalidation |
+| [`dedup/IdempotentConsumer`](src/main/java/org/ochm/samples/dedup/IdempotentConsumer.java) | Exactly-once processing over an at-least-once broker (Kafka, SQS, webhooks) | `putIfAbsent` claim; dedup window by TTL; `replace(..., KEEP_TTL)` keeps the window anchored at the first delivery; failure releases the claim |
+| [`index/OrderStore`](src/main/java/org/ochm/samples/index/OrderStore.java) | Secondary index (orders by customer) that never drifts from the primary map | `SYNC_UNDER_LOCK` listener: per-key event order; inserts, updates, removals and expiry all maintain the index |
+| [`changefeed/PriceFeedPublisher`](src/main/java/org/ochm/samples/changefeed/PriceFeedPublisher.java) | Stream every change to subscribers (bus, WebSocket, search index) without slowing writers | `ASYNC` delivery with per-key order; stale quotes expire into "delisted" messages; bounded queues reject instead of blocking, `rejectItem` + `resync()` repairs gaps through the ordered queue |
 
 ## Notes for your own code
 
