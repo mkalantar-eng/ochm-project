@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Timeout;
 class FactoryTest {
 
     static final long TICK = 1L << 28;
-    static final Duration NEVER = ConcurrentHashMap.EXPIRY_NEVER;
+    static final Duration NEVER = ObservableConcurrentHashMap.EXPIRY_NEVER;
 
     static final class ManualTicker implements Ticker {
         final AtomicLong now = new AtomicLong(1_000_000_000L);
@@ -100,7 +100,7 @@ class FactoryTest {
         List<String> got = Collections.synchronizedList(new ArrayList<>());
         c.addMapListener(new MapListener<>() {
             public void entryDeleted(MapEvent<String,Integer> e) { got.add("deleted " + e.getKey()); }
-            public void cacheDestroyed(ConcurrentHashMap<String,Integer> m) { got.add("destroyed"); }
+            public void cacheDestroyed(ObservableConcurrentHashMap<String,Integer> m) { got.add("destroyed"); }
         });
         c.put("a", 1);
         c.put("b", 2);

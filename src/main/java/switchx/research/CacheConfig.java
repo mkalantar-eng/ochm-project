@@ -86,27 +86,27 @@ public final class CacheConfig<K,V> {
 
     @Override
     public String toString() {
-        return "CacheConfig{defaultTtl=" + (defaultTtl.equals(ConcurrentHashMap.EXPIRY_NEVER) ? "never" : defaultTtl)
+        return "CacheConfig{defaultTtl=" + (defaultTtl.equals(ObservableConcurrentHashMap.EXPIRY_NEVER) ? "never" : defaultTtl)
             + ", initialCapacity=" + initialCapacity + ", clearEvents=" + clearEvents
             + ", defaultDelivery=" + defaultDelivery + ", wheelSlots=" + wheelSlots
             + ", drainNodeBudget=" + drainNodeBudget + ", drainTimeBudget=" + drainTimeBudget + "}";
     }
 
     public static final class Builder<K,V> {
-        private Duration defaultTtl = ConcurrentHashMap.EXPIRY_NEVER;
+        private Duration defaultTtl = ObservableConcurrentHashMap.EXPIRY_NEVER;
         private int initialCapacity = 16;
         private ClearEvents clearEvents = ClearEvents.NONE;
         private Delivery defaultDelivery = Delivery.SYNC_AFTER_LOCK;
-        private int wheelSlots = ConcurrentHashMap.WHEEL_SLOTS;
-        private int drainNodeBudget = ConcurrentHashMap.DRAIN_NODE_BUDGET;
-        private Duration drainTimeBudget = Duration.ofNanos(ConcurrentHashMap.DRAIN_TIME_BUDGET);
+        private int wheelSlots = ObservableConcurrentHashMap.WHEEL_SLOTS;
+        private int drainNodeBudget = ObservableConcurrentHashMap.DRAIN_NODE_BUDGET;
+        private Duration drainTimeBudget = Duration.ofNanos(ObservableConcurrentHashMap.DRAIN_TIME_BUDGET);
 
         private Builder() {}
 
-        /** A positive TTL, or {@link ConcurrentHashMap#EXPIRY_NEVER} (the default). */
+        /** A positive TTL, or {@link ObservableConcurrentHashMap#EXPIRY_NEVER} (the default). */
         public Builder<K,V> defaultTtl(Duration ttl) {
-            long code = ConcurrentHashMap.ttlCode(ttl);
-            if (code == ConcurrentHashMap.TTL_EXPIRED || code == ConcurrentHashMap.TTL_KEEP)
+            long code = ObservableConcurrentHashMap.ttlCode(ttl);
+            if (code == ObservableConcurrentHashMap.TTL_EXPIRED || code == ObservableConcurrentHashMap.TTL_KEEP)
                 throw new IllegalArgumentException("default TTL must be positive or EXPIRY_NEVER: " + ttl);
             this.defaultTtl = ttl;
             return this;

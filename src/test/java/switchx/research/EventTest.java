@@ -25,7 +25,7 @@ import org.junit.jupiter.api.Timeout;
 
 class EventTest {
 
-    static final Duration NEVER = ConcurrentHashMap.EXPIRY_NEVER;
+    static final Duration NEVER = ObservableConcurrentHashMap.EXPIRY_NEVER;
 
     static final class ManualTicker implements Ticker {
         final AtomicLong now = new AtomicLong(1_000_000_000L);
@@ -46,7 +46,7 @@ class EventTest {
         public void entryInserted(MapEvent<K,V> e) { add("I", e); }
         public void entryUpdated(MapEvent<K,V> e)  { add("U", e); }
         public void entryDeleted(MapEvent<K,V> e)  { add("D", e); }
-        public void entriesCleared(ConcurrentHashMap<K,V> m) { cleared++; }
+        public void entriesCleared(ObservableConcurrentHashMap<K,V> m) { cleared++; }
         List<String> take() {
             synchronized (events) {
                 List<String> r = new ArrayList<>(events);
@@ -58,8 +58,8 @@ class EventTest {
 
     final ManualTicker ticker = new ManualTicker();
 
-    ConcurrentHashMap<String,Integer> map() {
-        return new ConcurrentHashMap<>(16, NEVER, ticker);
+    ObservableConcurrentHashMap<String,Integer> map() {
+        return new ObservableConcurrentHashMap<>(16, NEVER, ticker);
     }
 
     @Test
@@ -346,7 +346,7 @@ class EventTest {
      */
     @Test
     void underLockEventsReplayToTheExactMapState() throws Exception {
-        var m = new ConcurrentHashMap<Integer,Integer>(16, NEVER, ticker);
+        var m = new ObservableConcurrentHashMap<Integer,Integer>(16, NEVER, ticker);
         Map<Integer,Integer> model = new java.util.concurrent.ConcurrentHashMap<>();
         List<String> violations = Collections.synchronizedList(new ArrayList<>());
         m.addMapListener(new MapListener<>() {

@@ -7,7 +7,7 @@ import java.io.ObjectStreamException;
  * A factory-owned cache: the map itself (a subclass, so there is no
  * wrapper and no extra call per operation), plus its name and config.
  */
-final class CacheImpl<K,V> extends ConcurrentHashMap<K,V> implements Cache<K,V> {
+final class CacheImpl<K,V> extends ObservableConcurrentHashMap<K,V> implements Cache<K,V> {
     private static final long serialVersionUID = 1L;
 
     private final transient String name;

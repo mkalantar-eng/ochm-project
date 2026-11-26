@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Benchmarks switchx.research.ConcurrentHashMap against the JDK's java.util.concurrent.ConcurrentHashMap.
+# Benchmarks switchx.research.ObservableConcurrentHashMap against the JDK's java.util.concurrent.ConcurrentHashMap.
 #
 #   ./bench.sh                         # full suite (~1h with the -RestrictContended pass)
 #   ./bench.sh --quick                 # shorter iterations, 1 fork

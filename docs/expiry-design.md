@@ -1,6 +1,6 @@
 # Entry expiry and map events for the CHM fork — design
 
-Status: **decisions confirmed (§13)**; phase 1 (expiry core) implemented on branch `expiry-events` (§10.1). Base: `switchx.research.ConcurrentHashMap` (JDK 25 CHM fork, branch `perf-benchmarks`).
+Status: **decisions confirmed (§13)**; phase 1 (expiry core) implemented on branch `expiry-events` (§10.1). Base: `switchx.research.ConcurrentHashMap` (JDK 25 CHM fork, branch `perf-benchmarks`), **renamed `switchx.research.ObservableConcurrentHashMap` on 2026-11-26** so it no longer shares its simple name with `java.util.concurrent.ConcurrentHashMap`; earlier sections keep the old name where they describe history.
 
 ## 0. Scope
 
@@ -583,7 +583,7 @@ The crossover is roughly where a listener takes longer than about 1 µs. **That 
 
 ### 10.1 Phase 1 status (branch `expiry-events`)
 
-**Implemented** in `ConcurrentHashMap.java` (section "Expiry support"), plus `Ticker` and `ExpiryStats`:
+**Implemented** in `ConcurrentHashMap.java`, now `ObservableConcurrentHashMap.java` (section "Expiry support"), plus `Ticker` and `ExpiryStats`:
 - `Node.deadline` (int ticks, 0 = never) and `Node.nextExpiry`; deadlines carried through `transfer`, `treeifyBin`, `untreeify`, `putTreeVal` and `readObject`.
 - Constructors `(initialCapacity, defaultTtl[, ticker])`; `put/putIfAbsent/replace(…, Duration)`, `getTtl`, `setTtl`, `defaultTtl()`, `EXPIRY_NEVER`, `KEEP_TTL` (D1, D2).
 - Already-past TTL: nothing inserted, a live entry removed and counted as expired (§6.1).

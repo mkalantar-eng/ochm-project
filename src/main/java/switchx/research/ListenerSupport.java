@@ -12,7 +12,7 @@ import java.util.Map;
  */
 final class ListenerSupport {
 
-    static final System.Logger LOG = System.getLogger(ConcurrentHashMap.class.getName());
+    static final System.Logger LOG = System.getLogger(ObservableConcurrentHashMap.class.getName());
 
     static final class Registration {
         final MapListener<?,?> listener;

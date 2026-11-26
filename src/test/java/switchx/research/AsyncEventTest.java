@@ -312,7 +312,7 @@ class AsyncEventTest {
                 try { Thread.sleep(20); } catch (InterruptedException ex) { throw new RuntimeException(ex); }
                 got.add("I " + e.getKey());
             }
-            public void cacheDestroyed(ConcurrentHashMap<Integer,Integer> m) { got.add("destroyed"); }
+            public void cacheDestroyed(ObservableConcurrentHashMap<Integer,Integer> m) { got.add("destroyed"); }
         }, false, Delivery.ASYNC);
         for (int i = 0; i < 5; i++)
             c.put(i, i);
@@ -335,7 +335,7 @@ class AsyncEventTest {
                 }
                 got.add("I " + e.getKey());
             }
-            public void cacheDestroyed(ConcurrentHashMap<Integer,Integer> m) { got.add("destroyed"); }
+            public void cacheDestroyed(ObservableConcurrentHashMap<Integer,Integer> m) { got.add("destroyed"); }
         }, false, Delivery.ASYNC);
         for (int i = 0; i < 5; i++)
             c.put(i, i);

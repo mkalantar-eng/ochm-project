@@ -228,7 +228,7 @@ final class EventDispatcher {
             if (item != null) {
                 idle = 0;
                 try {
-                    ConcurrentHashMap.WriteOp op = (ConcurrentHashMap.WriteOp) item;
+                    ObservableConcurrentHashMap.WriteOp op = (ObservableConcurrentHashMap.WriteOp) item;
                     MapEvent<?,?> any = (op.e1 != null) ? op.e1 : op.e2;
                     if (any != null && any.getSource().eventsDiscarded)
                         ;                           // cache killed by destroyCacheNow: drop

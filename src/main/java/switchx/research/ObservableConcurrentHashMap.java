@@ -138,17 +138,17 @@ import jdk.internal.vm.annotation.Stable;
  * hash table. To ameliorate impact, when keys are {@link Comparable},
  * this class may use comparison order among keys to help break ties.
  *
- * <p>A {@link Set} projection of a ConcurrentHashMap may be created
+ * <p>A {@link Set} projection of a ObservableConcurrentHashMap may be created
  * (using {@link #newKeySet()} or {@link #newKeySet(int)}), or viewed
  * (using {@link #keySet(Object)} when only keys are of interest, and the
  * mapped values are (perhaps transiently) not used or all take the
  * same mapping value.
  *
- * <p>A ConcurrentHashMap can be used as a scalable frequency map (a
+ * <p>A ObservableConcurrentHashMap can be used as a scalable frequency map (a
  * form of histogram or multiset) by using {@link
  * java.util.concurrent.atomic.LongAdder} values and initializing via
  * {@link #computeIfAbsent computeIfAbsent}. For example, to add a count
- * to a {@code ConcurrentHashMap<String,LongAdder> freqs}, you can use
+ * to a {@code ObservableConcurrentHashMap<String,LongAdder> freqs}, you can use
  * {@code freqs.computeIfAbsent(key, k -> new LongAdder()).increment();}
  *
  * <p>This class and its views and iterators implement all of the
@@ -166,7 +166,7 @@ import jdk.internal.vm.annotation.Stable;
  * There are three kinds of operation, each with four forms, accepting
  * functions with keys, values, entries, and (key, value) pairs as
  * arguments and/or return values. Because the elements of a
- * ConcurrentHashMap are not ordered in any particular way, and may be
+ * ObservableConcurrentHashMap are not ordered in any particular way, and may be
  * processed in different orders in different parallel executions, the
  * correctness of supplied functions should not depend on any
  * ordering, or on any other objects or values that may transiently
@@ -214,7 +214,7 @@ import jdk.internal.vm.annotation.Stable;
  * values that trade off overhead versus throughput.
  *
  * <p>The concurrency properties of bulk operations follow
- * from those of ConcurrentHashMap: Any non-null result returned
+ * from those of ObservableConcurrentHashMap: Any non-null result returned
  * from {@code get(key)} and related access methods bears a
  * happens-before relation with the associated insertion or
  * update.  The result of any bulk operation reflects the
@@ -274,7 +274,7 @@ import jdk.internal.vm.annotation.Stable;
  * @param <K> the type of keys maintained by this map
  * @param <V> the type of mapped values
  */
-public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
+public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     implements ConcurrentMap<K,V>, Serializable {
     @Serial private static final long serialVersionUID = 7249069246763182397L;
 
@@ -924,7 +924,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /**
      * Creates a new, empty map with the default initial table size (16).
      */
-    public ConcurrentHashMap() {
+    public ObservableConcurrentHashMap() {
     }
 
     /**
@@ -937,7 +937,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * @throws IllegalArgumentException if the initial capacity of
      * elements is negative
      */
-    public ConcurrentHashMap(int initialCapacity) {
+    public ObservableConcurrentHashMap(int initialCapacity) {
         this(initialCapacity, LOAD_FACTOR, 1);
     }
 
@@ -947,7 +947,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * @param m the map
      */
     @SuppressWarnings("this-escape")
-    public ConcurrentHashMap(Map<? extends K, ? extends V> m) {
+    public ObservableConcurrentHashMap(Map<? extends K, ? extends V> m) {
         this(m.size());
         putAll(m);
     }
@@ -967,7 +967,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      *
      * @since 1.6
      */
-    public ConcurrentHashMap(int initialCapacity, float loadFactor) {
+    public ObservableConcurrentHashMap(int initialCapacity, float loadFactor) {
         this(initialCapacity, loadFactor, 1);
     }
 
@@ -989,7 +989,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * negative or the load factor or concurrencyLevel are
      * nonpositive
      */
-    public ConcurrentHashMap(int initialCapacity,
+    public ObservableConcurrentHashMap(int initialCapacity,
                              float loadFactor, int concurrencyLevel) {
         if (!(loadFactor > 0.0f) || initialCapacity < 0 || concurrencyLevel <= 0)
             throw new IllegalArgumentException();
@@ -1005,21 +1005,21 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * Creates a new, empty map whose entries expire after the given
      * default time-to-live, counted from each write (expire-after-write).
      *
-     * @param initialCapacity as for {@link #ConcurrentHashMap(int)}
+     * @param initialCapacity as for {@link #ObservableConcurrentHashMap(int)}
      * @param defaultTtl a positive TTL, or {@link #EXPIRY_NEVER}
      * @throws IllegalArgumentException if initialCapacity is negative or
      *         defaultTtl is zero, negative or {@link #KEEP_TTL}
      * @throws NullPointerException if defaultTtl is null
      */
-    public ConcurrentHashMap(int initialCapacity, Duration defaultTtl) {
+    public ObservableConcurrentHashMap(int initialCapacity, Duration defaultTtl) {
         this(initialCapacity, defaultTtl, Ticker.system());
     }
 
     /**
-     * As {@link #ConcurrentHashMap(int, Duration)}, reading time from
+     * As {@link #ObservableConcurrentHashMap(int, Duration)}, reading time from
      * the given ticker (tests use a manual one).
      *
-     * @param initialCapacity as for {@link #ConcurrentHashMap(int)}
+     * @param initialCapacity as for {@link #ObservableConcurrentHashMap(int)}
      * @param defaultTtl a positive TTL, or {@link #EXPIRY_NEVER}
      * @param ticker the monotonic nanosecond time source
      * @throws IllegalArgumentException if initialCapacity is negative or
@@ -1030,14 +1030,14 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * For CacheFactory: a validated default TTL code and the factory's
      * ticker and time origin, so all its caches share one tick scale.
      */
-    ConcurrentHashMap(int initialCapacity, long defaultTtlCode, Ticker ticker, long origin) {
+    ObservableConcurrentHashMap(int initialCapacity, long defaultTtlCode, Ticker ticker, long origin) {
         this(initialCapacity, LOAD_FACTOR, 1);
         this.ticker = ticker;
         this.expiryOrigin = origin;
         this.defaultTtl = defaultTtlCode;
     }
 
-    public ConcurrentHashMap(int initialCapacity, Duration defaultTtl, Ticker ticker) {
+    public ObservableConcurrentHashMap(int initialCapacity, Duration defaultTtl, Ticker ticker) {
         this(initialCapacity, LOAD_FACTOR, 1);
         long ttl = ttlCode(defaultTtl);
         if (ticker == null)
@@ -3037,11 +3037,11 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         return new ValueIterator<K,V>(t, f, 0, f, this);
     }
 
-    // ConcurrentHashMap-only methods
+    // ObservableConcurrentHashMap-only methods
 
     /**
      * Returns the number of mappings. This method should be used
-     * instead of {@link #size} because a ConcurrentHashMap may
+     * instead of {@link #size} because a ObservableConcurrentHashMap may
      * contain more mappings than can be represented as an int. The
      * value returned is an estimate; the actual count may differ if
      * there are concurrent insertions or removals.
@@ -3056,7 +3056,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * Creates a new {@link Set} backed by a ConcurrentHashMap
+     * Creates a new {@link Set} backed by a ObservableConcurrentHashMap
      * from the given type to {@code Boolean.TRUE}.
      *
      * @param <K> the element type of the returned set
@@ -3065,11 +3065,11 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      */
     public static <K> KeySetView<K,Boolean> newKeySet() {
         return new KeySetView<K,Boolean>
-            (new ConcurrentHashMap<K,Boolean>(), Boolean.TRUE);
+            (new ObservableConcurrentHashMap<K,Boolean>(), Boolean.TRUE);
     }
 
     /**
-     * Creates a new {@link Set} backed by a ConcurrentHashMap
+     * Creates a new {@link Set} backed by a ObservableConcurrentHashMap
      * from the given type to {@code Boolean.TRUE}.
      *
      * @param initialCapacity The implementation performs internal
@@ -3082,7 +3082,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      */
     public static <K> KeySetView<K,Boolean> newKeySet(int initialCapacity) {
         return new KeySetView<K,Boolean>
-            (new ConcurrentHashMap<K,Boolean>(initialCapacity), Boolean.TRUE);
+            (new ObservableConcurrentHashMap<K,Boolean>(initialCapacity), Boolean.TRUE);
     }
 
     /**
@@ -5473,10 +5473,10 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * Traverser to support iterator.remove.
      */
     static class BaseIterator<K,V> extends Traverser<K,V> {
-        final ConcurrentHashMap<K,V> map;
+        final ObservableConcurrentHashMap<K,V> map;
         Node<K,V> lastReturned;
         BaseIterator(Node<K,V>[] tab, int size, int index, int limit,
-                    ConcurrentHashMap<K,V> map) {
+                    ObservableConcurrentHashMap<K,V> map) {
             super(tab, size, index, limit);
             this.map = map;
             this.expiryTick = map.readTick();
@@ -5498,7 +5498,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     static final class KeyIterator<K,V> extends BaseIterator<K,V>
         implements Iterator<K>, Enumeration<K> {
         KeyIterator(Node<K,V>[] tab, int size, int index, int limit,
-                    ConcurrentHashMap<K,V> map) {
+                    ObservableConcurrentHashMap<K,V> map) {
             super(tab, size, index, limit, map);
         }
 
@@ -5518,7 +5518,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     static final class ValueIterator<K,V> extends BaseIterator<K,V>
         implements Iterator<V>, Enumeration<V> {
         ValueIterator(Node<K,V>[] tab, int size, int index, int limit,
-                      ConcurrentHashMap<K,V> map) {
+                      ObservableConcurrentHashMap<K,V> map) {
             super(tab, size, index, limit, map);
         }
 
@@ -5538,7 +5538,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     static final class EntryIterator<K,V> extends BaseIterator<K,V>
         implements Iterator<Entry<K,V>> {
         EntryIterator(Node<K,V>[] tab, int size, int index, int limit,
-                      ConcurrentHashMap<K,V> map) {
+                      ObservableConcurrentHashMap<K,V> map) {
             super(tab, size, index, limit, map);
         }
 
@@ -5560,8 +5560,8 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     static final class MapEntry<K,V> implements Entry<K,V> {
         final K key; // non-null
         V val;       // non-null
-        final ConcurrentHashMap<K,V> map;
-        MapEntry(K key, V val, ConcurrentHashMap<K,V> map) {
+        final ObservableConcurrentHashMap<K,V> map;
+        MapEntry(K key, V val, ObservableConcurrentHashMap<K,V> map) {
             this.key = key;
             this.val = val;
             this.map = map;
@@ -5678,10 +5678,10 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     static final class EntrySpliterator<K,V> extends Traverser<K,V>
         implements Spliterator<Entry<K,V>> {
-        final ConcurrentHashMap<K,V> map; // To export MapEntry
+        final ObservableConcurrentHashMap<K,V> map; // To export MapEntry
         long est;               // size estimate
         EntrySpliterator(Node<K,V>[] tab, int size, int index, int limit,
-                         long est, ConcurrentHashMap<K,V> map) {
+                         long est, ObservableConcurrentHashMap<K,V> map) {
             super(tab, size, index, limit);
             this.map = map;
             this.est = est;
@@ -6467,15 +6467,15 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     abstract static sealed class CollectionView<K,V,E>
         implements Collection<E>, Serializable permits EntrySetView, KeySetView, ValuesView {
         private static final long serialVersionUID = 7249069246763182397L;
-        final ConcurrentHashMap<K,V> map;
-        CollectionView(ConcurrentHashMap<K,V> map)  { this.map = map; }
+        final ObservableConcurrentHashMap<K,V> map;
+        CollectionView(ObservableConcurrentHashMap<K,V> map)  { this.map = map; }
 
         /**
          * Returns the map backing this view.
          *
          * @return the map backing this view
          */
-        public ConcurrentHashMap<K,V> getMap() { return map; }
+        public ObservableConcurrentHashMap<K,V> getMap() { return map; }
 
         /**
          * Removes all of the elements from this view, by removing all
@@ -6627,7 +6627,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * A view of a ConcurrentHashMap as a {@link Set} of keys, in
+     * A view of a ObservableConcurrentHashMap as a {@link Set} of keys, in
      * which additions may optionally be enabled by mapping to a
      * common value.  This class cannot be directly instantiated.
      * See {@link #keySet() keySet()},
@@ -6646,7 +6646,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         /** @serial */
         @SuppressWarnings("serial") // Conditionally serializable
         private final V value;
-        KeySetView(ConcurrentHashMap<K,V> map, V value) {  // non-public
+        KeySetView(ObservableConcurrentHashMap<K,V> map, V value) {  // non-public
             super(map);
             this.value = value;
         }
@@ -6682,7 +6682,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
          */
         public Iterator<K> iterator() {
             Node<K,V>[] t;
-            ConcurrentHashMap<K,V> m = map;
+            ObservableConcurrentHashMap<K,V> m = map;
             int f = (t = m.table) == null ? 0 : t.length;
             return new KeyIterator<K,V>(t, f, 0, f, m);
         }
@@ -6743,7 +6743,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
         public Spliterator<K> spliterator() {
             Node<K,V>[] t;
-            ConcurrentHashMap<K,V> m = map;
+            ObservableConcurrentHashMap<K,V> m = map;
             long n = m.sumCount();
             int f = (t = m.table) == null ? 0 : t.length;
             return m.withTick(new KeySpliterator<K,V>(t, f, 0, f, n < 0L ? 0L : n));
@@ -6761,14 +6761,14 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * A view of a ConcurrentHashMap as a {@link Collection} of
+     * A view of a ObservableConcurrentHashMap as a {@link Collection} of
      * values, in which additions are disabled. This class cannot be
      * directly instantiated. See {@link #values()}.
      */
     static final class ValuesView<K,V> extends CollectionView<K,V,V>
         implements Collection<V>, Serializable {
         private static final long serialVersionUID = 2249069246763182397L;
-        ValuesView(ConcurrentHashMap<K,V> map) { super(map); }
+        ValuesView(ObservableConcurrentHashMap<K,V> map) { super(map); }
         public final boolean contains(Object o) {
             return map.containsValue(o);
         }
@@ -6786,7 +6786,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         }
 
         public final Iterator<V> iterator() {
-            ConcurrentHashMap<K,V> m = map;
+            ObservableConcurrentHashMap<K,V> m = map;
             Node<K,V>[] t;
             int f = (t = m.table) == null ? 0 : t.length;
             return new ValueIterator<K,V>(t, f, 0, f, m);
@@ -6817,7 +6817,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
         public Spliterator<V> spliterator() {
             Node<K,V>[] t;
-            ConcurrentHashMap<K,V> m = map;
+            ObservableConcurrentHashMap<K,V> m = map;
             long n = m.sumCount();
             int f = (t = m.table) == null ? 0 : t.length;
             return m.withTick(new ValueSpliterator<K,V>(t, f, 0, f, n < 0L ? 0L : n));
@@ -6835,14 +6835,14 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * A view of a ConcurrentHashMap as a {@link Set} of (key, value)
+     * A view of a ObservableConcurrentHashMap as a {@link Set} of (key, value)
      * entries.  This class cannot be directly instantiated. See
      * {@link #entrySet()}.
      */
     static final class EntrySetView<K,V> extends CollectionView<K,V, Entry<K,V>>
         implements Set<Entry<K,V>>, Serializable {
         private static final long serialVersionUID = 2249069246763182397L;
-        EntrySetView(ConcurrentHashMap<K,V> map) { super(map); }
+        EntrySetView(ObservableConcurrentHashMap<K,V> map) { super(map); }
 
         public boolean contains(Object o) {
             Object k, v, r; Entry<?,?> e;
@@ -6865,7 +6865,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
          * @return an iterator over the entries of the backing map
          */
         public Iterator<Entry<K,V>> iterator() {
-            ConcurrentHashMap<K,V> m = map;
+            ObservableConcurrentHashMap<K,V> m = map;
             Node<K,V>[] t;
             int f = (t = m.table) == null ? 0 : t.length;
             return new EntryIterator<K,V>(t, f, 0, f, m);
@@ -6909,7 +6909,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
         public Spliterator<Entry<K,V>> spliterator() {
             Node<K,V>[] t;
-            ConcurrentHashMap<K,V> m = map;
+            ObservableConcurrentHashMap<K,V> m = map;
             long n = m.sumCount();
             int f = (t = m.table) == null ? 0 : t.length;
             return m.withTick(new EntrySpliterator<K,V>(t, f, 0, f, n < 0L ? 0L : n, m));
@@ -8465,23 +8465,23 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     // Unsafe mechanics
     private static final Unsafe U = Unsafe.getUnsafe();
     private static final long SIZECTL
-        = U.objectFieldOffset(ConcurrentHashMap.class, "sizeCtl");
+        = U.objectFieldOffset(ObservableConcurrentHashMap.class, "sizeCtl");
     private static final long TRANSFERINDEX
-        = U.objectFieldOffset(ConcurrentHashMap.class, "transferIndex");
+        = U.objectFieldOffset(ObservableConcurrentHashMap.class, "transferIndex");
     private static final long BASECOUNT
-        = U.objectFieldOffset(ConcurrentHashMap.class, "baseCount");
+        = U.objectFieldOffset(ObservableConcurrentHashMap.class, "baseCount");
     private static final long CELLSBUSY
-        = U.objectFieldOffset(ConcurrentHashMap.class, "cellsBusy");
+        = U.objectFieldOffset(ObservableConcurrentHashMap.class, "cellsBusy");
     private static final long CELLVALUE
         = U.objectFieldOffset(CounterCellValue.class, "value");
     private static final long WHEEL
-        = U.objectFieldOffset(ConcurrentHashMap.class, "wheel");
+        = U.objectFieldOffset(ObservableConcurrentHashMap.class, "wheel");
     private static final long NEXTEXPIRY
         = U.objectFieldOffset(Node.class, "nextExpiry");
     private static final long DEADLINE
         = U.objectFieldOffset(Node.class, "deadline");
     private static final long LISTENERS
-        = U.objectFieldOffset(ConcurrentHashMap.class, "listeners");
+        = U.objectFieldOffset(ObservableConcurrentHashMap.class, "listeners");
     private static final long INTAKEHEAD
         = U.objectFieldOffset(IntakeHeadValue.class, "head");
     private static final long DRAINSTATUS

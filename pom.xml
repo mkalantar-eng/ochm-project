@@ -73,7 +73,7 @@
     <jmh.version>1.37</jmh.version>
 
     <!--
-      ConcurrentHashMap (copied from the JDK) uses java.base internals, so
+      ObservableConcurrentHashMap (copied from the JDK ConcurrentHashMap) uses java.base internals, so
       these packages must be exported at compile time and at run time.
       Note: exporting java.base packages cannot be combined with
       maven.compiler.release, hence source/target above.

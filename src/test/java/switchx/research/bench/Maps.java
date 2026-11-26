@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentMap;
  * <p>Every benchmark takes an {@code impl} parameter:
  * <ul>
  *   <li>{@code jdk}     - {@link java.util.concurrent.ConcurrentHashMap} from the running JDK (unmodified)</li>
- *   <li>{@code switchx} - {@link switchx.research.ConcurrentHashMap} (the modified copy)</li>
+ *   <li>{@code switchx} - {@link switchx.research.ObservableConcurrentHashMap} (the modified copy)</li>
  * </ul>
  * JMH runs every parameter combination in its own forked JVM, so each JVM only ever
  * loads/uses one implementation and all call sites stay monomorphic.
@@ -57,7 +57,7 @@ final class Maps {
         @SuppressWarnings("unchecked")
         ConcurrentMap<Object, Object>[] maps = new ConcurrentMap[] {
                 new java.util.concurrent.ConcurrentHashMap<>(),
-                new switchx.research.ConcurrentHashMap<>()
+                new switchx.research.ObservableConcurrentHashMap<>()
         };
         long sink = 0;
         for (ConcurrentMap<Object, Object> m : maps) {
@@ -82,7 +82,7 @@ final class Maps {
     static ConcurrentMap<Integer, Integer> create(String impl) {
         return switch (impl) {
             case JDK -> new java.util.concurrent.ConcurrentHashMap<>();
-            case SWITCHX -> new switchx.research.ConcurrentHashMap<>();
+            case SWITCHX -> new switchx.research.ObservableConcurrentHashMap<>();
             default -> throw new IllegalArgumentException("unknown impl: " + impl);
         };
     }
@@ -90,7 +90,7 @@ final class Maps {
     static ConcurrentMap<Integer, Integer> create(String impl, int initialCapacity) {
         return switch (impl) {
             case JDK -> new java.util.concurrent.ConcurrentHashMap<>(initialCapacity);
-            case SWITCHX -> new switchx.research.ConcurrentHashMap<>(initialCapacity);
+            case SWITCHX -> new switchx.research.ObservableConcurrentHashMap<>(initialCapacity);
             default -> throw new IllegalArgumentException("unknown impl: " + impl);
         };
     }
@@ -130,7 +130,7 @@ final class Maps {
     static void checkImpl(Object map, String impl) {
         String expected = JDK.equals(impl)
                 ? "java.util.concurrent.ConcurrentHashMap"
-                : "switchx.research.ConcurrentHashMap";
+                : "switchx.research.ObservableConcurrentHashMap";
         if (!map.getClass().getName().equals(expected)) {
             throw new IllegalStateException("expected " + expected + " but got " + map.getClass());
         }

@@ -76,7 +76,7 @@ public final class FactoryConfig {
         private String name = "cache-factory";
         private Ticker ticker = Ticker.system();
         private TimekeeperMode timekeeper = TimekeeperMode.THREAD;
-        private Duration clockInterval = Duration.ofNanos(1L << (ConcurrentHashMap.TICK_SHIFT - 3));
+        private Duration clockInterval = Duration.ofNanos(1L << (ObservableConcurrentHashMap.TICK_SHIFT - 3));
         private boolean callerFallback = true;
         private CacheConfig<?,?> defaultCacheConfig = CacheConfig.defaults();
         private int eventThreads = Math.min(4, Math.max(1, Runtime.getRuntime().availableProcessors() / 2));
@@ -89,7 +89,7 @@ public final class FactoryConfig {
         public Builder timekeeper(TimekeeperMode m) { this.timekeeper = Objects.requireNonNull(m); return this; }
 
         public Builder clockInterval(Duration d) {
-            if (d.isZero() || d.isNegative() || d.toNanos() > (1L << ConcurrentHashMap.TICK_SHIFT))
+            if (d.isZero() || d.isNegative() || d.toNanos() > (1L << ObservableConcurrentHashMap.TICK_SHIFT))
                 throw new IllegalArgumentException("clockInterval must be in (0, one tick]: " + d);
             this.clockInterval = d;
             return this;

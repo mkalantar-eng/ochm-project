@@ -5,7 +5,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.TimeUnit;
 
 /**
- * A named cache created by a {@link CacheFactory}: a {@link ConcurrentHashMap}
+ * A named cache created by a {@link CacheFactory}: a {@link ObservableConcurrentHashMap}
  * with entry expiry and change events (design §11). Each cache is fully
  * independent: its own table, expiry index, listeners and statistics.
  */

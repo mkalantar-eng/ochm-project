@@ -24,7 +24,7 @@ class ExpiryTest {
 
     /** One expiry tick: 2^28 ns, about 268 ms. */
     static final long TICK = 1L << 28;
-    static final Duration NEVER = ConcurrentHashMap.EXPIRY_NEVER;
+    static final Duration NEVER = ObservableConcurrentHashMap.EXPIRY_NEVER;
 
     static final class ManualTicker implements Ticker {
         final AtomicLong now = new AtomicLong(1_000_000_000L);
@@ -35,15 +35,15 @@ class ExpiryTest {
 
     final ManualTicker ticker = new ManualTicker();
 
-    ConcurrentHashMap<String,String> map(Duration defaultTtl) {
-        return new ConcurrentHashMap<>(16, defaultTtl, ticker);
+    ObservableConcurrentHashMap<String,String> map(Duration defaultTtl) {
+        return new ObservableConcurrentHashMap<>(16, defaultTtl, ticker);
     }
 
     // ---- basics and rounding
 
     @Test
     void mapWithoutTtlsNeverCreatesAnIndex() {
-        ConcurrentHashMap<String,String> m = new ConcurrentHashMap<>();
+        ObservableConcurrentHashMap<String,String> m = new ObservableConcurrentHashMap<>();
         m.put("a", "1");
         m.computeIfAbsent("b", k -> "2");
         m.merge("a", "x", String::concat);
@@ -86,11 +86,11 @@ class ExpiryTest {
         var m = map(Duration.ofSeconds(10));
         m.put("k", "v1", Duration.ofSeconds(1));
         ticker.advance(Duration.ofMillis(500));
-        assertEquals("v1", m.put("k", "v2", ConcurrentHashMap.KEEP_TTL));
+        assertEquals("v1", m.put("k", "v2", ObservableConcurrentHashMap.KEEP_TTL));
         ticker.advance(Duration.ofSeconds(1));
         assertNull(m.get("k"));
         // a new entry with KEEP_TTL gets the default
-        m.put("n", "v", ConcurrentHashMap.KEEP_TTL);
+        m.put("n", "v", ObservableConcurrentHashMap.KEEP_TTL);
         ticker.advance(Duration.ofSeconds(5));
         assertEquals("v", m.get("n"));
     }
@@ -119,7 +119,7 @@ class ExpiryTest {
     void constructorRejectsBadDefaults() {
         assertThrows(IllegalArgumentException.class, () -> map(Duration.ZERO));
         assertThrows(IllegalArgumentException.class, () -> map(Duration.ofSeconds(-1)));
-        assertThrows(IllegalArgumentException.class, () -> map(ConcurrentHashMap.KEEP_TTL));
+        assertThrows(IllegalArgumentException.class, () -> map(ObservableConcurrentHashMap.KEEP_TTL));
         assertThrows(NullPointerException.class, () -> map(null));
     }
 
@@ -348,7 +348,7 @@ class ExpiryTest {
 
     @Test
     void entriesSurviveResizeAndStillExpire() {
-        var m = new ConcurrentHashMap<Integer,Integer>(2, Duration.ofSeconds(1), ticker);
+        var m = new ObservableConcurrentHashMap<Integer,Integer>(2, Duration.ofSeconds(1), ticker);
         for (int i = 0; i < 50_000; i++)          // many resizes copy the nodes
             m.put(i, i);
         ticker.advance(Duration.ofMillis(500));
@@ -370,7 +370,7 @@ class ExpiryTest {
 
     @Test
     void treeBinsExpireAndHide() {
-        var m = new ConcurrentHashMap<Collider,String>(256, Duration.ofSeconds(1), ticker);
+        var m = new ObservableConcurrentHashMap<Collider,String>(256, Duration.ofSeconds(1), ticker);
         for (int i = 0; i < 40; i++)              // one bin, treeified
             m.put(new Collider(i), "v" + i, (i < 20) ? Duration.ofSeconds(1) : NEVER);
         ticker.advance(Duration.ofSeconds(2));
@@ -392,7 +392,7 @@ class ExpiryTest {
 
     @Test
     void drainTriggeredInsideAComputeNeverTouchesTheLockedBin() {
-        var m = new ConcurrentHashMap<Collider,String>(256, NEVER, ticker);
+        var m = new ObservableConcurrentHashMap<Collider,String>(256, NEVER, ticker);
         m.put(new Collider(0), "never");
         m.put(new Collider(1), "short", Duration.ofSeconds(1));    // same bin (hash 42)
         ticker.advance(Duration.ofSeconds(2));
@@ -422,7 +422,7 @@ class ExpiryTest {
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         try (ObjectOutputStream out = new ObjectOutputStream(bos)) { out.writeObject(m); }
         @SuppressWarnings("unchecked")
-        ConcurrentHashMap<String,String> copy = (ConcurrentHashMap<String,String>)
+        ObservableConcurrentHashMap<String,String> copy = (ObservableConcurrentHashMap<String,String>)
             new ObjectInputStream(new ByteArrayInputStream(bos.toByteArray())).readObject();
 
         assertEquals(Set.of("never", "hour"), copy.keySet());
@@ -438,7 +438,7 @@ class ExpiryTest {
     @Test
     void untimedFastPathHandsOverWhenTheFirstTtlWriteRaces() throws Exception {
         for (int round = 0; round < 20; round++) {
-            var m = new ConcurrentHashMap<Integer,Integer>(16, NEVER, ticker);
+            var m = new ObservableConcurrentHashMap<Integer,Integer>(16, NEVER, ticker);
             int keys = 512, threads = 4;
             CountDownLatch go = new CountDownLatch(1);
             List<Thread> ts = new ArrayList<>();
@@ -487,7 +487,7 @@ class ExpiryTest {
 
     @Test
     void concurrentWritersReadersAndDrainsKeepCountsConsistent() throws Exception {
-        var m = new ConcurrentHashMap<Integer,Integer>(16, Duration.ofSeconds(1), ticker);
+        var m = new ObservableConcurrentHashMap<Integer,Integer>(16, Duration.ofSeconds(1), ticker);
         int threads = Math.max(4, Runtime.getRuntime().availableProcessors());
         int keys = 20_000;
         CountDownLatch go = new CountDownLatch(1);

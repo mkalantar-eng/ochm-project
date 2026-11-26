@@ -3,7 +3,7 @@ package switchx.research;
 import java.util.EventListener;
 
 /**
- * Receives change events from a {@link ConcurrentHashMap} (design §7).
+ * Receives change events from a {@link ObservableConcurrentHashMap} (design §7).
  * Shaped like Coherence's {@code MapListener}, but not bound to its
  * names or semantics (decision D4). All methods default to doing nothing.
  *
@@ -31,7 +31,7 @@ public interface MapListener<K,V> extends EventListener {
      * {@link ClearEvents#CLEARED}: one call per {@code clear()} instead of
      * one deletion event per entry (decision D6).
      */
-    default void entriesCleared(ConcurrentHashMap<K,V> source) {}
+    default void entriesCleared(ObservableConcurrentHashMap<K,V> source) {}
 
     /**
      * An event for this listener was <em>not</em> delivered because its
@@ -45,5 +45,5 @@ public interface MapListener<K,V> extends EventListener {
      * The map was destroyed by its {@code CacheFactory}: it was cleared
      * without per-entry events and this listener was removed.
      */
-    default void cacheDestroyed(ConcurrentHashMap<K,V> source) {}
+    default void cacheDestroyed(ObservableConcurrentHashMap<K,V> source) {}
 }

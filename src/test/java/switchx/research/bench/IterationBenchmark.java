@@ -34,7 +34,7 @@ public class IterationBenchmark {
 
     boolean isJdk;
     java.util.concurrent.ConcurrentHashMap<Integer, Integer> jdkMap;
-    switchx.research.ConcurrentHashMap<Integer, Integer> swMap;
+    switchx.research.ObservableConcurrentHashMap<Integer, Integer> swMap;
     Map<Integer, Integer> map;
 
     @Setup
@@ -45,7 +45,7 @@ public class IterationBenchmark {
             jdkMap = new java.util.concurrent.ConcurrentHashMap<>();
             map = jdkMap;
         } else {
-            swMap = new switchx.research.ConcurrentHashMap<>();
+            swMap = new switchx.research.ObservableConcurrentHashMap<>();
             map = swMap;
         }
         Maps.checkImpl(map, impl);

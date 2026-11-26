@@ -812,6 +812,18 @@ mvn -q test                    # 79 tests: ExpiryTest 26, DifferentialTest 3, Ev
 
 ---
 
+## 31. Renaming the main class
+
+> **User:** what name you suggest to the main class
+
+**Assistant:** **`ObservableConcurrentHashMap`**: it ends the simple-name clash with `java.util.concurrent.ConcurrentHashMap` (the tests already had to qualify the JDK class), keeps the lineage visible (it keeps the JDK map's behaviour), and names what the fork adds, matching the project name `observable-map`. Alternatives: `ExpiringObservableMap` (drops the link to CHM), `CacheMap` (confusable with `Cache`, suggests size eviction, which D14 excludes).
+
+> **User:** rename it to ObservableConcurrentHashMap and commit
+
+*Renamed the class and file (`git mv`) and every reference in `switchx.research` (main and tests), the benchmark harness (`Maps`, `IterationBenchmark`, including the implementation sanity check), `bench.sh`, the pom comment and the design doc. References to the JDK class were left alone. Clean build: 79 tests pass; a short `ReadBenchmark.getHit` run confirms the benchmark harness accepts the renamed class. Sections above keep the old name where they describe history.*
+
+---
+
 ## Appendix: open items at the end of the session
 
 - **Waiting for the user** to name the next step (§28).
@@ -819,4 +831,4 @@ mvn -q test                    # 79 tests: ExpiryTest 26, DifferentialTest 3, Ev
 - Not done in phase 2: per-cache `keyType`/`valueType` checks; `ExpiryScheduler`/pacer for standalone maps (§5.4).
 - Benchmarks not yet run: cached tick vs `System.nanoTime()` on reads of TTL entries (design benchmark 2); B vs D listener crossover (§7.5, estimated ~1 µs).
 - Older optional items: `./bench.sh -f 5 --pollute ReadBenchmark.getMiss` to settle the +12 % `getMiss` difference; making `--pollute` the default in `CompareRunner`.
-- This file and the `bench.sh` fix are committed on `expiry-events`.
+- This file and the `bench.sh` fix are committed on `expiry-events` (`24878a0`); the rename is committed after it.

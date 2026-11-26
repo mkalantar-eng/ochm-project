@@ -51,7 +51,7 @@ public final class CacheFactory implements AutoCloseable {
     private final TickClock clock;          // null when the timekeeper is OFF
     private final int callerDrainLag;
     private final CacheHooks hooks = new CacheHooks() {
-        @Override public void wheelCreated(ConcurrentHashMap<?,?> map) { CacheFactory.this.wheelCreated(map); }
+        @Override public void wheelCreated(ObservableConcurrentHashMap<?,?> map) { CacheFactory.this.wheelCreated(map); }
         @Override public EventDispatcher eventDispatcher() { return CacheFactory.this.eventDispatcher(); }
     };
     private final java.util.concurrent.atomic.AtomicInteger cacheCount = new java.util.concurrent.atomic.AtomicInteger();
@@ -59,7 +59,7 @@ public final class CacheFactory implements AutoCloseable {
         new java.util.concurrent.ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<Scheme> schemes = new CopyOnWriteArrayList<>();
     /** Caches with an expiry index: the timekeeper's work list. */
-    private final CopyOnWriteArrayList<ConcurrentHashMap<?,?>> timed = new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<ObservableConcurrentHashMap<?,?>> timed = new CopyOnWriteArrayList<>();
     private final Object lifecycle = new Object();
     private volatile boolean closed;
     private Thread timekeeper;              // guarded by lifecycle
@@ -273,7 +273,7 @@ public final class CacheFactory implements AutoCloseable {
 
     // ---------------- timekeeper
 
-    private void wheelCreated(ConcurrentHashMap<?,?> map) {
+    private void wheelCreated(ObservableConcurrentHashMap<?,?> map) {
         if (clock == null)
             return;
         timed.addIfAbsent(map);
@@ -291,7 +291,7 @@ public final class CacheFactory implements AutoCloseable {
     }
 
     private int publishTick() {
-        int t = ConcurrentHashMap.tickAt(ticker.read(), origin);
+        int t = ObservableConcurrentHashMap.tickAt(ticker.read(), origin);
         if (clock.tick != t)
             clock.tick = t;
         return t;
@@ -301,7 +301,7 @@ public final class CacheFactory implements AutoCloseable {
         int t = publishTick();
         boolean more = false;
         if (t != lastCleanupTick || workLeft) {
-            for (ConcurrentHashMap<?,?> m : timed) {   // round robin: one budget each
+            for (ObservableConcurrentHashMap<?,?> m : timed) {   // round robin: one budget each
                 try {
                     more |= m.timekeeperDrain();
                 } catch (RuntimeException ex) {

@@ -27,9 +27,9 @@ class DifferentialTest {
     @Test void mixedNeverEntries() { sameResultsAsJdkMap("mixedNever"); }
 
     void sameResultsAsJdkMap(String mode) {
-        ConcurrentHashMap<Key,Integer> fork = switch (mode) {
-            case "plain" -> new ConcurrentHashMap<>();
-            default -> new ConcurrentHashMap<>(4, Duration.ofDays(365));
+        ObservableConcurrentHashMap<Key,Integer> fork = switch (mode) {
+            case "plain" -> new ObservableConcurrentHashMap<>();
+            default -> new ObservableConcurrentHashMap<>(4, Duration.ofDays(365));
         };
         java.util.concurrent.ConcurrentHashMap<Key,Integer> jdk = new java.util.concurrent.ConcurrentHashMap<>();
         Random r = new Random(mode.hashCode());
@@ -54,7 +54,7 @@ class DifferentialTest {
                             b = jdk.merge(k, v, (o, n) -> o + n > 6 ? null : o + n); }
                 case 10 -> {
                     if (mode.equals("mixedNever") && v == 0)
-                        a = fork.put(k, v, ConcurrentHashMap.EXPIRY_NEVER);
+                        a = fork.put(k, v, ObservableConcurrentHashMap.EXPIRY_NEVER);
                     else
                         a = fork.put(k, v);
                     b = jdk.put(k, v);
