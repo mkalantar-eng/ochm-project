@@ -40,4 +40,10 @@ public interface MapListener<K,V> extends EventListener {
      * has a gap in its event stream for {@code event.getKey()}.
      */
     default void rejectItem(MapEvent<K,V> event) {}
+
+    /**
+     * The map was destroyed by its {@code CacheFactory}: it was cleared
+     * without per-entry events and this listener was removed.
+     */
+    default void cacheDestroyed(ConcurrentHashMap<K,V> source) {}
 }

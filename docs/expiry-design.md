@@ -618,6 +618,21 @@ The crossover is roughly where a listener takes longer than about 1 µs. **That 
 
 **Tests:** `EventTest` (17). The key one replays mode-A events from 4+ threads (puts, TTL puts, removes, the compute family, merge, replace, drains) into a model and checks every transition and the final state; with the head-change fix reverted it fails 4 runs out of 5.
 
+### 10.3 Phase 2, step 2 status: `CacheFactory` and the timekeeper
+
+**Implemented:** `CacheFactory` (`getDefault`, `create`, `getCache(name)`, `getCache(name, cfg)` with conflict check, `defineScheme`, `configFor`, `cacheNames`, `destroyCache`, `close`, `runTimekeeper`), `Cache` (interface), `CacheConfig` and `FactoryConfig` (programmatic builders, D12), `CacheStats` (D13), and `MapListener.cacheDestroyed`.
+
+**Choices made while implementing**
+- A cache **is** the map: `CacheImpl extends ConcurrentHashMap implements Cache`, so a cache adds no wrapper call. Caches are not serializable (they belong to a factory).
+- **Schemes:** `*` matches any run of characters; the pattern with the most literal characters wins, ties go to the earliest definition; other regex characters are literal.
+- **Timekeeper modes:** `THREAD` (default: one daemon thread `<name>-timekeeper`, started on the first TTL write in any cache of the factory), `MANUAL` (no thread; `runTimekeeper()` does one pass, for tests), `OFF` (caches behave like standalone maps).
+- **Cached tick:** published every 2²⁵ ns ≈ 34 ms (D9). Reads of TTL entries and traversal snapshots use it; writes, compute and drains keep the real clock, so a stalled timekeeper can only make expiry late (§12.1). All caches of a factory share the factory's time origin.
+- **Cleanup:** at every tick boundary, or while some cache has work left, each cache with an index gets one budgeted drain per pass (round robin); the thread loops without parking while work is left.
+- **Caller fallback (D9 on):** a caller drains only when the cache is at least 2 ticks behind; `callerFallback(false)` disables caller drains entirely.
+- **Not done:** the optional per-cache `keyType`/`valueType` checks, and `ExpiryScheduler`/pacer for standalone maps (§5.4); the timekeeper covers factory caches.
+
+**Tests:** `FactoryTest` (18): registry, conflicts, schemes, destroy and close (thread stops), one thread for 50 caches, default factory, default delivery, cached tick vs real clock, no caller drains while the timekeeper keeps up, fallback when it falls behind, no-fallback mode, backlog loops, OFF mode, shared tick scale, timely expiry in an idle cache from the real thread (never early, about one tick late at most), and a 2-second race of 4 writers with the real timekeeper checked against a mode-A replay model.
+
 ## 11. `CacheFactory`: several independent caches in one application
 
 Modelled on Coherence's `CacheFactory.getCache(name)` and its cache-config name mapping. The factory is an **object, not only a static singleton**, so tests and separate subsystems can each have their own.

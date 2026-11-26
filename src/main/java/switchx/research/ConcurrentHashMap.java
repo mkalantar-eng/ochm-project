@@ -891,6 +891,22 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /** What clear() reports (decision D6). */
     private transient volatile ClearEvents clearEvents = ClearEvents.NONE;
 
+    // Set by a CacheFactory before the map is published; defaults for
+    // standalone maps. Not serialized.
+    /** Cached tick for reads (factory timekeeper), or null: read the ticker. */
+    transient TickClock cachedClock;
+    /** Factory callbacks, or null. */
+    transient CacheHooks hooks;
+    /**
+     * Caller-thread maintenance gate: 0 = standalone (drain when a tick
+     * passed or work is left); n > 0 = only when the timekeeper is at
+     * least n ticks behind (fallback); Integer.MAX_VALUE = never.
+     */
+    transient int callerDrainLag;
+    transient int drainNodeBudget = DRAIN_NODE_BUDGET;
+    transient long drainTimeBudget = DRAIN_TIME_BUDGET;
+    transient int wheelSlots = WHEEL_SLOTS;
+
 
     /* ---------------- Public operations -------------- */
 
@@ -999,6 +1015,17 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      *         defaultTtl is zero, negative or {@link #KEEP_TTL}
      * @throws NullPointerException if defaultTtl or ticker is null
      */
+    /**
+     * For CacheFactory: a validated default TTL code and the factory's
+     * ticker and time origin, so all its caches share one tick scale.
+     */
+    ConcurrentHashMap(int initialCapacity, long defaultTtlCode, Ticker ticker, long origin) {
+        this(initialCapacity, LOAD_FACTOR, 1);
+        this.ticker = ticker;
+        this.expiryOrigin = origin;
+        this.defaultTtl = defaultTtlCode;
+    }
+
     public ConcurrentHashMap(int initialCapacity, Duration defaultTtl, Ticker ticker) {
         this(initialCapacity, LOAD_FACTOR, 1);
         long ttl = ttlCode(defaultTtl);
@@ -1081,7 +1108,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * read, so it also offers to run maintenance (design §5.2).
      */
     private boolean expiredOnRead(int d) {
-        int nowTick = tickAt(ticker.read());
+        int nowTick = tickForRead();
         if (nowTick < d)
             return false;
         ExpiryWheel<K,V> w;
@@ -2079,6 +2106,9 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         expiryOrigin = now;
         defaultTtl = (dt > 0L && dt < TTL_KEEP) ? dt : TTL_NEVER;
         clearEvents = ClearEvents.NONE;   // listeners and their settings are not serialized
+        drainNodeBudget = DRAIN_NODE_BUDGET;
+        drainTimeBudget = DRAIN_TIME_BUDGET;
+        wheelSlots = WHEEL_SLOTS;
         long size = 0L;
         boolean timed = false;
         Node<K,V> p = null;
@@ -3456,7 +3486,12 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /** The tick containing time now (ticks start at 1). */
     final int tickAt(long now) {
-        long t = now - expiryOrigin;
+        return tickAt(now, expiryOrigin);
+    }
+
+    /** The tick containing time now on a scale starting at origin. */
+    static int tickAt(long now, long origin) {
+        long t = now - origin;
         if (t < 0L)
             t = 0L;
         long k = (t >>> TICK_SHIFT) + 1L;
@@ -3487,7 +3522,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /** Tick snapshot for traversals; 0 (skip nothing) if no TTL was ever set. */
     final int readTick() {
-        return (wheel == null) ? 0 : tickAt(ticker.read());
+        return (wheel == null) ? 0 : tickForRead();
     }
 
     /** Sets a traverser's expiry snapshot. */
@@ -3717,8 +3752,15 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
     private ExpiryWheel<K,V> ensureWheel(int nowTick) {
         ExpiryWheel<K,V> w;
         if ((w = wheel) == null) {
-            ExpiryWheel<K,V> nw = new ExpiryWheel<K,V>(nowTick);
-            w = U.compareAndSetReference(this, WHEEL, null, nw) ? nw : wheel;
+            ExpiryWheel<K,V> nw = new ExpiryWheel<K,V>(nowTick, wheelSlots);
+            if (U.compareAndSetReference(this, WHEEL, null, nw)) {
+                w = nw;
+                CacheHooks h;
+                if ((h = hooks) != null)
+                    h.wheelCreated(this);
+            }
+            else
+                w = wheel;
         }
         return w;
     }
@@ -3748,15 +3790,68 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /** Runs maintenance if a tick passed or a previous drain left work. */
     private void maybeDrain(ExpiryWheel<K,V> w, int nowTick) {
-        int s = w.drainStatus;
+        int s = w.drainStatus, lag = callerDrainLag;
         if (s != DRAIN_PROCESSING &&
-            (s == DRAIN_REQUIRED || nowTick > w.lastDrainedTick) &&
+            (lag == 0 ? (s == DRAIN_REQUIRED || nowTick > w.lastDrainedTick)
+                      : (nowTick - w.lastDrainedTick >= lag)) &&   // timekeeper fallback
             U.compareAndSetInt(w, DRAINSTATUS, s, DRAIN_PROCESSING)) {
             boolean done = false;
             try {
-                done = drain(w, nowTick, DRAIN_NODE_BUDGET, DRAIN_TIME_BUDGET);
+                done = drain(w, nowTick, drainNodeBudget, drainTimeBudget);
             } finally {
                 w.drainStatus = done ? DRAIN_IDLE : DRAIN_REQUIRED;
+            }
+        }
+    }
+
+    /**
+     * One timekeeper pass over this map (design §12.1): drains if a tick
+     * passed or a previous drain left work, unless a caller is draining.
+     *
+     * @return true if due work is left (the timekeeper loops again)
+     */
+    final boolean timekeeperDrain() {
+        ExpiryWheel<K,V> w;
+        if ((w = wheel) == null)
+            return false;
+        int nowTick = tickAt(ticker.read());
+        int s = w.drainStatus;
+        if (s == DRAIN_PROCESSING ||
+            (s != DRAIN_REQUIRED && nowTick <= w.lastDrainedTick) ||
+            !U.compareAndSetInt(w, DRAINSTATUS, s, DRAIN_PROCESSING))
+            return false;
+        boolean done = false;
+        try {
+            done = drain(w, nowTick, drainNodeBudget, drainTimeBudget);
+        } finally {
+            w.drainStatus = done ? DRAIN_IDLE : DRAIN_REQUIRED;
+        }
+        return !done;
+    }
+
+    /** The tick for read-side expiry checks: the cached one if a timekeeper runs. */
+    final int tickForRead() {
+        TickClock c;
+        return ((c = cachedClock) != null) ? c.tick : tickAt(ticker.read());
+    }
+
+    /**
+     * For CacheFactory.destroyCache: clears without per-entry events,
+     * tells listeners once, and drops them.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    final void destroy() {
+        ListenerSupport ls = listeners;
+        listeners = null;
+        clearSilently();
+        if (ls != null) {
+            for (ListenerSupport.Registration r : ls.everyone()) {
+                try {
+                    ((MapListener)r.listener).cacheDestroyed(this);
+                } catch (RuntimeException ex) {
+                    ListenerSupport.LOG.log(System.Logger.Level.WARNING,
+                        "MapListener " + r.listener + " failed in cacheDestroyed", ex);
+                }
             }
         }
     }
@@ -4346,7 +4441,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
         volatile Thread drainer;            // the thread inside drain(), or null
 
         @SuppressWarnings("unchecked")
-        ExpiryWheel(int nowTick) {
+        ExpiryWheel(int nowTick, int slotCount) {
             int s = 1;
             while (s < NCPU && s < 64)
                 s <<= 1;
@@ -4355,7 +4450,7 @@ public class ConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 in[i] = new IntakeHead();
             this.intake = in;
             this.intakeMask = s - 1;
-            this.slots = (Node<K,V>[])new Node<?,?>[WHEEL_SLOTS];
+            this.slots = (Node<K,V>[])new Node<?,?>[slotCount];
             this.lastDrainedTick = nowTick;
         }
 
