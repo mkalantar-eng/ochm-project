@@ -5629,8 +5629,46 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
         /**
          * Advances if possible, returning next valid node, or null if none.
+         * A map without TTL entries (expiry tick snapshot 0) takes the
+         * unmodified JDK loop (design §10.10).
          */
         final Node<K,V> advance() {
+            return (expiryTick == 0) ? advanceAll() : advanceLive();
+        }
+
+        /** The JDK loop: no node can be expired. */
+        private Node<K,V> advanceAll() {
+            Node<K,V> e;
+            if ((e = next) != null)
+                e = e.next;
+            for (;;) {
+                Node<K,V>[] t; int i, n;  // must use locals in checks
+                if (e != null)
+                    return next = e;
+                if (baseIndex >= baseLimit || (t = tab) == null ||
+                    (n = t.length) <= (i = index) || i < 0)
+                    return next = null;
+                if ((e = tabAt(t, i)) != null && e.hash < 0) {
+                    if (e instanceof ForwardingNode) {
+                        tab = ((ForwardingNode<K,V>)e).nextTable;
+                        e = null;
+                        pushState(t, i, n);
+                        continue;
+                    }
+                    else if (e instanceof TreeBin)
+                        e = ((TreeBin<K,V>)e).first;
+                    else
+                        e = null;
+                }
+                if (stack != null)
+                    recoverState(n);
+                else if ((index = i + baseSize) >= n)
+                    index = ++baseIndex; // visit upper slots if present
+            }
+        }
+
+        /** As advanceAll, skipping expired entries (reads only hide, design §5.1). */
+        private Node<K,V> advanceLive() {
             Node<K,V> e;
             if ((e = next) != null)
                 e = e.next;
@@ -7177,7 +7215,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         int baseLimit;
         final int baseSize;
         int batch;              // split control
-        int expiryTick;         // same as Traverser
+        final int expiryTick;   // same as Traverser; set once (constructor)
 
         /*
          * For a root task (par == null) the limit argument f is not used
@@ -7200,9 +7238,48 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         }
 
         /**
-         * Same as Traverser version.
+         * Same as Traverser version. A map without TTL entries (expiry
+         * tick snapshot 0) takes the unmodified JDK loop: an expiry check
+         * per node, even one that short-circuits, costs up to 30 % in
+         * tight bulk reductions (design §10.10).
          */
         final Node<K,V> advance() {
+            return (expiryTick == 0) ? advanceAll() : advanceLive();
+        }
+
+        /** The JDK loop: no node can be expired. */
+        private Node<K,V> advanceAll() {
+            Node<K,V> e;
+            if ((e = next) != null)
+                e = e.next;
+            for (;;) {
+                Node<K,V>[] t; int i, n;
+                if (e != null)
+                    return next = e;
+                if (baseIndex >= baseLimit || (t = tab) == null ||
+                    (n = t.length) <= (i = index) || i < 0)
+                    return next = null;
+                if ((e = tabAt(t, i)) != null && e.hash < 0) {
+                    if (e instanceof ForwardingNode) {
+                        tab = ((ForwardingNode<K,V>)e).nextTable;
+                        e = null;
+                        pushState(t, i, n);
+                        continue;
+                    }
+                    else if (e instanceof TreeBin)
+                        e = ((TreeBin<K,V>)e).first;
+                    else
+                        e = null;
+                }
+                if (stack != null)
+                    recoverState(n);
+                else if ((index = i + baseSize) >= n)
+                    index = ++baseIndex;
+            }
+        }
+
+        /** As advanceAll, skipping expired entries (reads only hide, design §5.1). */
+        private Node<K,V> advanceLive() {
             Node<K,V> e;
             if ((e = next) != null)
                 e = e.next;

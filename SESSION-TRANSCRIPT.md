@@ -976,6 +976,29 @@ Level at equal events per op. The rest of the gap is our second event, and 5–1
 - Results: `docs/bench-results/2026-11-26-mode-d-profile/`.
 - Committed.
 
+## 41. `reduceValuesSequential` at 1 K profiled
+
+*"profile reduceValuesSequential at 1K"*
+
+**Reproduced:** 6.51 against 5.03 µs/op (−23 %, tight error); at 1 M only −1 %.
+
+**Ruled out:**
+- a fixed cost per call;
+- allocation;
+- inlining (`PrintInlining`: `advance` is inlined for both maps).
+
+**Variants of `BulkTask.advance`:**
+- no expiry check: 5.01 (JDK level), so the check is the whole cost;
+- `expiryTick == 0 ||` inside the loop: 5.57;
+- two loop copies chosen per call (JDK loop when the snapshot tick is 0): **5.44 (−8 %)**;
+- `final expiryTick`: no change.
+
+**Applied** the two-loop split to `BulkTask` and `Traverser`. Iteration suite at 1 K: reduce −23 % → −8 %, `iterateValues` −3 %, `iterateEntrySet` and `forEach` slightly ahead (likely code layout). At 1 M: −5 to −13 % remains on full iteration, which is the 40 vs 32 B node (memory traffic).
+
+**Test gap found:** the old traversal test drained (via `keySet().size()`) before its bulk checks, so they never saw an expired entry. New test `bulkOperationsHideExpiredEntriesBeforeTheyAreRemoved` asserts the expired entries are still present first. It catches both mutants (either `advance` always on the JDK loop). 84 tests pass.
+
+Design §10.10; results in `docs/bench-results/2026-11-26-reduce-profile/`. Committed.
+
 ---
 
 ## Appendix: open items at the end of the session
@@ -983,7 +1006,7 @@ Level at equal events per op. The rest of the gap is our second event, and 5–1
 - Steps 1 and 2 (§37) are committed. §38–39 (four-implementation standard suite, legends, long run, index compaction, plain-language summary) are committed.
 - From the long run (§38, design §10.8):
   - ~~profile mode D against Caffeine's async listener~~ done (§40);
-  - profile `reduceValuesSequential` at 1 K (−28 %);
+  - ~~profile `reduceValuesSequential` at 1 K~~ done (§41: −28 % → −8 %);
   - add a lock-free pre-check for `putIfAbsent` and `computeIfAbsent` hits, as Caffeine does.
 - Review items not done (§32): 6 (precomputed per-key registration arrays), 8 (wheel in its own class).
 - Phase 3 candidates (design §10): filter registration, `ExpiryPolicy`, expired-node dropping and copy-filing in `transfer`, optional `TimedNode` (removes the +8 B/node write cost), hierarchical wheel, mode C (user `Executor`), `entriesExpired(List)` batching.

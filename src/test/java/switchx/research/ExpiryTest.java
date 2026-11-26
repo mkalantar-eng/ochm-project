@@ -193,6 +193,7 @@ class ExpiryTest {
         assertEquals(50, m.keySet().stream().count());
         assertEquals(50, m.keySet().parallelStream().count());
         assertEquals(50, m.reduceValuesToLong(1, v -> 1L, 0L, Long::sum));
+        assertEquals(50, m.reduceValuesToLong(Long.MAX_VALUE, v -> 1L, 0L, Long::sum));   // sequential
         assertFalse(m.containsValue("v0"));
         assertTrue(m.containsValue("v1"));
         assertFalse(m.toString().contains("k0="));
@@ -638,5 +639,27 @@ class ExpiryTest {
         m.expireNow();
         assertEquals(live, m.expiryStats().expiredCount());
         assertEquals(0, m.mappingCountNoDrain());
+    }
+
+    @Test
+    void bulkOperationsHideExpiredEntriesBeforeTheyAreRemoved() {
+        ObservableConcurrentHashMap<String,String> m = map(NEVER);
+        for (int i = 0; i < 100; i++)
+            m.put("k" + i, "v" + i, (i % 2 == 0) ? Duration.ofSeconds(1) : NEVER);
+        ticker.advance(Duration.ofSeconds(2));
+        // nothing below drains: the 50 expired entries are still in the table
+        assertEquals(100, m.mappingCountNoDrain());
+        assertEquals(50, m.reduceValuesToLong(Long.MAX_VALUE, v -> 1L, 0L, Long::sum));   // sequential
+        assertEquals(50, m.reduceValuesToLong(1, v -> 1L, 0L, Long::sum));                // parallel
+        java.util.concurrent.atomic.LongAdder n = new java.util.concurrent.atomic.LongAdder();
+        m.forEach(Long.MAX_VALUE, (k, v) -> n.increment());
+        m.forEach(1, (k, v) -> n.increment());
+        assertEquals(100, n.sum());
+        assertNull(m.search(Long.MAX_VALUE, (k, v) -> k.equals("k0") ? k : null));
+        assertEquals("k1", m.search(Long.MAX_VALUE, (k, v) -> k.equals("k1") ? k : null));
+        int[] it = {0};
+        m.values().forEach(v -> it[0]++);                // Traverser path
+        assertEquals(50, it[0]);
+        assertEquals(100, m.mappingCountNoDrain());
     }
 }

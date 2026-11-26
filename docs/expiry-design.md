@@ -832,7 +832,7 @@ Findings:
   - 3–9 % on single-thread reads and writes (the +8 B node, the `wheel == null` and `listeners == null` checks);
   - 14 % on `writeHeavy` at 1 M (7 % with `-XX:-RestrictContended`);
   - 6–15 % on full iteration of 1 M entries.
-- **`reduceValuesSequential` at 1 K is 28 % slower in both passes, so it is real.** It is not explained yet; to be profiled.
+- **`reduceValuesSequential` at 1 K is 28 % slower in both passes, so it is real.** It was the per-node expiry check; fixed in §10.10 (now −8 %).
 - **Caffeine's unbounded map is 2–16 % slower on reads and 20–52 % slower on writes.** It wins `putIfAbsent` and `computeIfAbsent` hits (+113 %, +28 %) because it does a lock-free `get` before locking. The JDK map, and so ours, locks the bin even when the key is present. Ours could adopt that pre-check: a phase-3 candidate.
 - **Coherence `LocalCache` (synchronized writes, its own hash map) is 36–98 % slower everywhere.** Only `size()` while writing is faster.
 
@@ -931,6 +931,54 @@ Ours adds a flat 8 B per entry; Caffeine adds 40 B and Coherence 79–81 B once 
 - At equal events per op, mode D now matches Caffeine; per delivered event it is ahead (8 M/s against 3.7 M/s with 1 writer).
 - The remaining `putRemove_4t` gap is the second event, plus CPU saturation: 4 writers and 2 dispatchers on 4 vCPUs. There, our bounded queues reject 5–15 % of events (counted, and reported through `rejectItem`, D8), while Caffeine's unbounded `commonPool` queue absorbs them.
 - The default `eventThreads = min(4, NCPU/2)` (2 here) measured best; 4 threads with 4 writers collapsed (8 busy threads on 4 vCPUs).
+
+### 10.10 `reduceValuesSequential` at 1 K profiled (2026-11-26)
+
+**Reproduced:** 6.51 µs/op for ours against 5.03 µs/op for the JDK map (−23 %, error under 1 %), with no TTL entries. At 1 M entries the gap is only −1 to −2 %, so it is a per-entry CPU cost, not memory traffic.
+
+**What it was not:**
+- a fixed cost per call (`readTick()` is a `null` check when the map has no wheel);
+- allocation;
+- inlining: `-XX:+PrintInlining` shows `BulkTask.advance` (210 bytecode bytes, against the JDK's 188) inlined in the final C2 code for both maps.
+
+**What it was:** the expiry check in `BulkTask.advance`, measured by removing it.
+
+*µs/op, LOWER is better*
+
+| Variant of `BulkTask.advance` | µs/op | vs jdk |
+|---|---|---|
+| as committed (`if (!expiredAt(e.deadline, expiryTick)) return next = e; ... continue;`) | 6.51 | −23 % |
+| A: no check at all (lower bound) | 5.01 | 0 % |
+| B: `expiryTick == 0 \|\| !expiredAt(...)` | 5.57 | −11 % |
+| C: two copies of the loop, chosen per call: the JDK loop when the snapshot tick is 0, the checking loop otherwise | **5.44** | −8 % |
+| C with `expiryTick` made `final` | 5.44 | −8 % |
+
+**Why:**
+- Even a check that always short-circuits adds a load and a loop back-edge to the inner path of this tight loop, about 1.5 ns per entry on 4.6 ns.
+- With C, the JIT inlines the JDK copy and keeps the checking copy as an out-of-line call. The remaining 0.4 ns per entry is the per-call branch and that call site.
+
+**Change:**
+- `BulkTask.advance` and `Traverser.advance` (iterators, sequential `forEach`, streams) now dispatch per call: `expiryTick == 0 ? advanceAll() : advanceLive()`.
+- `advanceAll` is the unmodified JDK loop; `advanceLive` is the previous loop.
+- A snapshot tick of 0 means the map had no wheel when the traversal started. Real deadlines are at least 1, and `expiredAt(d, 0)` is false for every node, so results are unchanged.
+- Maps that use TTLs keep the per-node check.
+
+**Results** (whole `IterationBenchmark`, 2 forks). *Δ vs jdk, positive = faster; the 1 K rows before → after.*
+
+| 1 K entries | before | after |
+|---|---|---|
+| reduceValuesSequential | −23 to −28 % | **−8 %** |
+| iterateValues | −4 to −8 % | −3 % |
+| iterateEntrySet | −7 % | +15 % |
+| forEachBiConsumer | −2 to −3 % | +9 % |
+
+- The positive 1 K numbers are probably code-layout luck, not a real advantage.
+- At 1 M entries the remaining 5–13 % on full iteration is memory traffic: our nodes are 40 B against 32 B (+25 % bytes per node, decision D3). Only `TimedNode` (phase 3) would remove it.
+
+**New test:** `bulkOperationsHideExpiredEntriesBeforeTheyAreRemoved`.
+- The older traversal test called `keySet()` first, whose `size()` drain physically removed the expired entries before the bulk checks ran, so a broken `BulkTask` path went unnoticed.
+- The new test asserts that the expired entries are still in the table, then checks sequential and parallel `reduce`, `forEach`, `search`, and iteration.
+- It fails if either `advance` always takes the JDK loop. 84 tests in total.
 
 ## 11. `CacheFactory`: several independent caches in one application
 
@@ -1127,7 +1175,7 @@ So the rule for every decision was: **if a feature would make reads lock, make w
 **Where we are behind, and what is left to do:**
 - **Background (mode D) listeners:** now level with Caffeine's at equal events per write. They are still 1.4× behind on put+remove with 4 writers (we send 2 events, Caffeine 1), and they reject events when writers saturate the CPU (§10.9).
 - **`putIfAbsent`/`computeIfAbsent` on an existing key:** Caffeine first checks without locking. We could copy that.
-- **One iteration benchmark** (`reduceValuesSequential` on small maps): 28 % slower than the JDK map, cause unknown.
+- **Bulk iteration:** `reduceValuesSequential` on small maps is 8 % slower than the JDK map (was 28 %, §10.10). Full iteration over large maps is 5–13 % slower, because our nodes are 8 bytes larger.
 - **Standalone maps** read the system clock on each timed read, so they are only as fast as Caffeine there.
 
 ### 14.4 What was deliberately left out

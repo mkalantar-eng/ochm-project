@@ -1,0 +1,15 @@
+Benchmark                                          Params        Thr Mode  Unit                            jdk                  switchx       delta
+IterationBenchmark.forEachBiConsumer               size=1000000    1 avgt  us/op             4859.984 ± 89.041        5579.966 ± 24.263      -12.9%
+IterationBenchmark.forEachBiConsumer               size=1000       1 avgt  us/op                 3.957 ± 0.011            3.628 ± 0.023       +9.1%
+IterationBenchmark.iterateEntrySet                 size=1000000    1 avgt  us/op             4867.259 ± 40.289        5304.019 ± 14.324       -8.2%
+IterationBenchmark.iterateEntrySet                 size=1000       1 avgt  us/op                 4.609 ± 0.084            4.020 ± 0.005      +14.7%
+IterationBenchmark.iterateValues                   size=1000000    1 avgt  us/op             4570.485 ± 12.390       4836.590 ± 226.218       -5.5%
+IterationBenchmark.iterateValues                   size=1000       1 avgt  us/op                 3.616 ± 0.009            3.723 ± 0.015       -2.9%
+IterationBenchmark.reduceValuesParallel            size=1000000    1 avgt  us/op             2833.265 ± 83.598        3192.633 ± 16.645      -11.3%
+IterationBenchmark.reduceValuesParallel            size=1000       1 avgt  us/op                39.785 ± 5.968           42.241 ± 6.235     -5.8% ~
+IterationBenchmark.reduceValuesSequential          size=1000000    1 avgt  us/op             6715.007 ± 22.071        6715.813 ± 89.785     -0.0% ~
+IterationBenchmark.reduceValuesSequential          size=1000       1 avgt  us/op                 5.014 ± 0.011            5.438 ± 0.008       -7.8%
+IterationBenchmark.size                            size=1000000    1 avgt  us/op                 0.001 ± 0.000            0.001 ± 0.000      +19.1%
+IterationBenchmark.size                            size=1000       1 avgt  us/op                 0.001 ± 0.000            0.001 ± 0.000      +20.2%
+
+CSV:  /home/kalantar/develop/scm/git/observable-map/target/jmh-results/comparison-20261126-182949.csv
