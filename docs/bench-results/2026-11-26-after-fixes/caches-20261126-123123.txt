@@ -1,0 +1,8 @@
+==== Cache comparison, ops/us (higher is better); (x) = ratio to ours  (JVM: 25.0.5.1+2-LTS, CPUs: 4) ====
+benchmark                        mode        t                    jdk                    ocm               ocmCache               caffeine              coherence
+Ttl.putRemove                    default     1                      -      6.99 ± 7.49 (1.00)                      -                      -                      -
+Ttl.putRemove                    perEntry    1                      -      7.07 ± 8.38 (1.00)                      -                      -                      -
+Ttl.putUpdate                    default     1                      -     17.16 ± 1.33 (1.00)                      -                      -                      -
+Ttl.putUpdate                    perEntry    1                      -     17.35 ± 1.03 (1.00)                      -                      -                      -
+Ttl.putUpdate_4t                 default     4                      -     50.52 ±41.12 (1.00)                      -                      -                      -
+Ttl.putUpdate_4t                 perEntry    4                      -     50.47 ±31.58 (1.00)                      -                      -                      -

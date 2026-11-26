@@ -1,6 +1,6 @@
 # Session transcript: ConcurrentHashMap copy — benchmarking, padding fix, expiry, events and CacheFactory
 
-- **Session IDs:** `f4dee967-62a4-440e-bc90-35fde1994e27` (§1–21, 2026-11-23 – 2026-11-25); `97338bb7-cea8-4941-ab37-db5256b7378a` (§22–36, 2026-11-26)
+- **Session IDs:** `f4dee967-62a4-440e-bc90-35fde1994e27` (§1–21, 2026-11-23 – 2026-11-25); `97338bb7-cea8-4941-ab37-db5256b7378a` (§22–37, 2026-11-26)
 - **Dates:** 2026-11-23 – 2026-11-26
 - **Project:** `observable-map` (`switchx.research.ConcurrentHashMap`, a copy of the JDK 25 `java.util.concurrent.ConcurrentHashMap`, imported from tag `jdk-25.0.5.1-ga`; **renamed `switchx.research.ObservableConcurrentHashMap` in §31**, earlier sections keep the old name)
 - **Environment:** Linux, 8 CPUs, JDK 25.0.5.0.3 at `/opt/java/jdk-25.0.5.0.3` (default `java`/`mvn` run on JDK 1.8), Maven 3.9.9, JMH 1.37. **From §22:** 4 CPUs, JDK 25 at `/usr/lib/jvm/java-25-openjdk` (the `/opt/java` JDK is gone), Maven 3.9.4, JUnit 6.1.3.
@@ -883,9 +883,27 @@ mvn -q test                    # 80 tests: ExpiryTest 26, DifferentialTest 3, Ev
 
 ---
 
+## 37. Shared expiry and cheaper mode B
+
+*Committed the benchmarks and results (`506b477`). Then:*
+
+**Step 1, expiry backlog (design §10.7):**
+- The drainer's walk now hands due nodes off in batches of 64 to a lock-free stack.
+- Every timed write that finds pending batches expires one (`helpExpire`).
+- New test `sharedExpiryRemovesEveryKeyExactlyOnce`.
+- Unthrottled churn: 8.8–9.4 M inserts/s sustained over 30 s, mean live ≈ 1.5–1.6× ideal (before: unbounded growth, then GC collapse to 0.37 M/s).
+
+**Step 2, mode B (design §10.7):**
+- One reusable per-thread state object replaces `ThreadLocal.set/remove` plus an `ArrayDeque` per write.
+- `putRemove` 7.8 → 13.1 (1 thread) and 17.1 → 32.5 (4 threads), `putUpdate` 33 → 43.8 ops/µs, now level with mode A and with Caffeine's same-thread listener.
+
+81 tests pass, 3 runs. TTL write throughput is unchanged. Results in `docs/bench-results/2026-11-26-after-fixes/`. Committed afterwards.
+
+---
+
 ## Appendix: open items at the end of the session
 
-- **In progress:** next steps 1 and 2 from the comparison (§36).
+- Steps 1 and 2 (§37) are committed.
 - Full 3-fork run of the cache comparison (§35).
 - Review items not done (§32): 6 (precomputed per-key registration arrays), 8 (wheel in its own class).
 - Phase 3 candidates (design §10): filter registration, `ExpiryPolicy`, expired-node dropping and copy-filing in `transfer`, optional `TimedNode` (removes the +8 B/node write cost), hierarchical wheel, mode C (user `Executor`), `entriesExpired(List)` batching.

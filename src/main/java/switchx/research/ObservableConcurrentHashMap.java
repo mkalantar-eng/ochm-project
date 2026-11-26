@@ -3854,6 +3854,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /** Runs maintenance if a tick passed or a previous drain left work. */
     private void maybeDrain(ExpiryWheel<K,V> w, int nowTick) {
+        if (w.due != null)                  // due keys waiting: take a share
+            helpExpire(w);
         int s = w.drainStatus, lag = callerDrainLag;
         if (s != DRAIN_PROCESSING &&
             (lag == 0 ? (s == DRAIN_REQUIRED || nowTick > w.lastDrainedTick)
@@ -4007,21 +4009,44 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      */
     private boolean drain(ExpiryWheel<K,V> w, int nowTick,
                           int nodeBudget, long timeBudget) {
+        final long start = (timeBudget > 0L) ? ticker.read() : 0L;
+        int expiredN = 0;
+        boolean done = false;
+        w.drainer = Thread.currentThread();
+        try {
+            boolean walked = walkWheel(w, nowTick, nodeBudget, timeBudget, start);
+            handOff(w);                       // the partly filled batch
+            expiredN = expireDue(w, timeBudget, start);
+            done = walked && w.due == null;
+            return done;
+        } finally {
+            w.drainer = null;
+            ++w.drainRuns;
+            w.lastDrainExpired = expiredN;
+        }
+    }
+
+    /**
+     * Drainer: transfers the intake, then walks the slots of every tick up
+     * to nowTick: drops nodes without a deadline, re-files those not yet
+     * due, and hands due ones to w.due (in batches) for expireKey. Stops
+     * when either budget runs out.
+     *
+     * @return true if all due slots were walked
+     */
+    private boolean walkWheel(ExpiryWheel<K,V> w, int nowTick,
+                              int nodeBudget, long timeBudget, long start) {
         final Node<K,V> END = expiryEnd();
         final Node<K,V>[] slots = w.slots;
         final int mask = slots.length - 1;
-        final long start = (timeBudget > 0L) ? ticker.read() : 0L;
-        int visited = 0, expiredN = 0;
-        boolean done = true;
-        w.drainer = Thread.currentThread();
-        try {
+        int visited = 0;
+        {
             transferIntake(w);       // O(1) per node, no locks; not budgeted
             for (Node<K,V> r = w.overdue; r != null && r != END; ) {
                 if (visited >= nodeBudget ||
                     (timeBudget > 0L && (visited & 15) == 15 &&
                      ticker.read() - start > timeBudget)) {
                     w.overdue = r;
-                    done = false;
                     ++w.budgetExhausted;
                     return false;
                 }
@@ -4037,9 +4062,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                     slots[j] = r;
                 }
                 else {
-                    r.nextExpiry = null;
-                    if (expireKey(r, nowTick))
-                        ++expiredN;
+                    r.nextExpiry = null;             // un-index, then validate by key
+                    toDue(w, r, nowTick);
                 }
                 r = next;
             }
@@ -4066,7 +4090,6 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                             same = nx;
                         }
                         w.lastDrainedTick = t - 1;
-                        done = false;
                         ++w.budgetExhausted;
                         return false;
                     }
@@ -4089,8 +4112,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                     }
                     else {
                         r.nextExpiry = null;       // un-index, then validate by key
-                        if (expireKey(r, nowTick))
-                            ++expiredN;
+                        toDue(w, r, nowTick);
                     }
                     r = next;
                 }
@@ -4100,13 +4122,98 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             if (nowTick > last)
                 w.lastDrainedTick = nowTick;
             return true;
-        } finally {
-            w.drainer = null;
-            ++w.drainRuns;
-            w.lastDrainExpired = expiredN;
-            if (expiredN != 0)
-                w.expired.add(expiredN);
         }
+    }
+
+    /** A batch of due nodes handed off for expireKey, with the tick they were found due at. */
+    static final class DueBatch {
+        static final int SIZE = 64;
+        final Node<?,?>[] nodes = new Node<?,?>[SIZE];
+        final int nowTick;
+        int n;
+        DueBatch next;                      // stack link, set before the push CAS
+        DueBatch(int nowTick) { this.nowTick = nowTick; }
+    }
+
+    /** Drainer: adds a due node to the batch being filled; publishes full batches. */
+    private void toDue(ExpiryWheel<K,V> w, Node<K,V> r, int nowTick) {
+        DueBatch b = w.filling;
+        if (b != null && b.nowTick != nowTick) {
+            handOff(w);                     // never drop a partly filled batch
+            b = null;
+        }
+        if (b == null)
+            w.filling = b = new DueBatch(nowTick);
+        b.nodes[b.n++] = r;
+        if (b.n == DueBatch.SIZE)
+            handOff(w);
+    }
+
+    /** Drainer: publishes the batch being filled, if any. */
+    private void handOff(ExpiryWheel<K,V> w) {
+        DueBatch b = w.filling;
+        if (b == null || b.n == 0)
+            return;
+        w.filling = null;
+        for (DueBatch h;;) {
+            b.next = h = w.due;
+            if (U.compareAndSetReference(w, DUE, h, b))
+                return;
+        }
+    }
+
+    /** Pops one batch, or null. Any thread. */
+    private DueBatch popDue(ExpiryWheel<K,V> w) {
+        for (DueBatch h;;) {
+            if ((h = w.due) == null)
+                return null;
+            if (U.compareAndSetReference(w, DUE, h, h.next))
+                return h;
+        }
+    }
+
+    /** Expires one batch's nodes by key; returns the number removed. Any thread. */
+    @SuppressWarnings("unchecked")
+    private int expireBatch(ExpiryWheel<K,V> w, DueBatch b) {
+        int removed = 0;
+        try {
+            for (int i = 0; i < b.n; i++)
+                if (expireKey((Node<K,V>)b.nodes[i], b.nowTick))
+                    ++removed;
+        } finally {
+            if (removed != 0)
+                w.expired.add(removed);
+        }
+        return removed;
+    }
+
+    /**
+     * Drainer: expires handed-off batches (its own and earlier drains')
+     * until none is left or the time budget runs out; writers pop
+     * batches concurrently (helpExpire).
+     */
+    private int expireDue(ExpiryWheel<K,V> w, long timeBudget, long start) {
+        int n = 0;
+        for (DueBatch b; (b = popDue(w)) != null; ) {
+            n += expireBatch(w, b);
+            if (timeBudget > 0L && ticker.read() - start > timeBudget) {
+                if (w.due != null)
+                    ++w.budgetExhausted;
+                break;
+            }
+        }
+        return n;
+    }
+
+    /**
+     * A writer's share of expiry: if due batches are waiting, expire one
+     * (at most DueBatch.SIZE keys). This bounds the backlog when writers
+     * insert faster than one drainer can expire, without blocking anyone.
+     */
+    private void helpExpire(ExpiryWheel<K,V> w) {
+        DueBatch b = popDue(w);
+        if (b != null)
+            expireBatch(w, b);
     }
 
     /**
@@ -4438,7 +4545,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (prev < 0)
             return 0L;
         try {
-            if (prev == DRAIN_REQUIRED)
+            if (prev == DRAIN_REQUIRED || w.due != null)
                 return 0L;
             transferIntake(w);
             if (w.overdue != null)
@@ -4521,6 +4628,14 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         volatile long drainRuns;            // written by the drainer only
         volatile long budgetExhausted;      // written by the drainer only
         int lastDrainExpired;               // drainer only
+        /**
+         * Due nodes handed off by the drainer, waiting for expireKey:
+         * a Treiber stack of batches that any thread may pop (design
+         * §5.3 "shared expiry"). Lets writers share the expensive part
+         * of expiry, so its throughput grows with the writers.
+         */
+        volatile DueBatch due;
+        DueBatch filling;                   // drainer only: batch being filled
         volatile Thread drainer;            // the thread inside drain(), or null
 
         @SuppressWarnings("unchecked")
@@ -8490,6 +8605,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         = U.objectFieldOffset(IntakeHeadValue.class, "head");
     private static final long DRAINSTATUS
         = U.objectFieldOffset(ExpiryWheel.class, "drainStatus");
+    private static final long DUE
+        = U.objectFieldOffset(ExpiryWheel.class, "due");
     private static final long ABASE = U.arrayBaseOffset(Node[].class);
     private static final int ASHIFT;
 

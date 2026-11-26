@@ -186,26 +186,44 @@ final class ListenerSupport {
      * Mode B flattening (design §7.3): if a listener writes to a map, the
      * events of that write are appended to this thread's queue and
      * delivered after the current listener returns, never recursively.
+     *
+     * Cost on the common path (no nesting): one ThreadLocal.get of a
+     * per-thread state object that is created once and never removed, and
+     * two plain field writes. The queue is allocated only the first time
+     * a listener on this thread writes to a map.
      */
-    private static final ThreadLocal<ArrayDeque<Object[]>> PENDING = new ThreadLocal<>();
+    private static final class Delivering {
+        boolean active;
+        ArrayDeque<Object> queue;           // (Registration[], MapEvent) pairs, flattened
+    }
 
-    /** Delivers mode-B events in order: pairs of (Registration[], MapEvent). */
+    private static final ThreadLocal<Delivering> STATE = ThreadLocal.withInitial(Delivering::new);
+
+    /** Delivers mode-B events in order; nested deliveries are queued (flattened). */
     static void deliverAfterLock(Registration[] regs, MapEvent<?,?> e1, MapEvent<?,?> e2) {
-        ArrayDeque<Object[]> q = PENDING.get();
-        if (q != null) {                       // inside a listener: queue, don't nest
-            if (e1 != null) q.add(new Object[] {regs, e1});
-            if (e2 != null) q.add(new Object[] {regs, e2});
+        Delivering d = STATE.get();
+        if (d.active) {                        // inside a listener: queue, don't nest
+            ArrayDeque<Object> q = d.queue;
+            if (q == null)
+                d.queue = q = new ArrayDeque<>();
+            if (e1 != null) { q.add(regs); q.add(e1); }
+            if (e2 != null) { q.add(regs); q.add(e2); }
             return;
         }
-        q = new ArrayDeque<>();
-        PENDING.set(q);
+        d.active = true;
         try {
             if (e1 != null) deliver(regs, Delivery.SYNC_AFTER_LOCK, e1);
             if (e2 != null) deliver(regs, Delivery.SYNC_AFTER_LOCK, e2);
-            for (Object[] job; (job = q.poll()) != null; )
-                deliver((Registration[]) job[0], Delivery.SYNC_AFTER_LOCK, (MapEvent<?,?>) job[1]);
+            ArrayDeque<Object> q = d.queue;
+            if (q != null) {
+                for (Object r; (r = q.poll()) != null; )
+                    deliver((Registration[]) r, Delivery.SYNC_AFTER_LOCK, (MapEvent<?,?>) q.poll());
+            }
         } finally {
-            PENDING.remove();
+            d.active = false;
+            ArrayDeque<Object> q = d.queue;
+            if (q != null)
+                q.clear();                     // only after an exception escaped deliver
         }
     }
 }

@@ -1,0 +1,13 @@
+benchmark,mode,threads,impl,score,error,unit
+Listener.putRemove,none,1,ocm,24.031475448102743,4.729269389136439,ops/us
+Listener.putRemove,sync,1,ocm,13.077718975812312,0.2898641774978512,ops/us
+Listener.putRemove,sync,1,caffeine,13.174479283142674,0.47021329543600104,ops/us
+Listener.putRemove,underLock,1,ocm,12.245205050534418,0.010895127643681701,ops/us
+Listener.putRemove_4t,none,4,ocm,59.16039571166789,20.31579058203262,ops/us
+Listener.putRemove_4t,sync,4,ocm,32.476013376379434,0.818117456706825,ops/us
+Listener.putRemove_4t,sync,4,caffeine,34.44343351414381,17.584446878682254,ops/us
+Listener.putRemove_4t,underLock,4,ocm,30.468103817461543,16.268632904995425,ops/us
+Listener.putUpdate_4t,none,4,ocm,80.08741038946395,211.5462391310452,ops/us
+Listener.putUpdate_4t,sync,4,ocm,43.768261984837466,115.95913633346308,ops/us
+Listener.putUpdate_4t,sync,4,caffeine,49.29575265203933,86.28152941478278,ops/us
+Listener.putUpdate_4t,underLock,4,ocm,45.950423482888084,24.844898941109978,ops/us

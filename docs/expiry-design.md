@@ -733,7 +733,39 @@ Commands: `./bench.sh --caches --quick`, `./bench.sh --churn [--rate N]`, `./ben
 
 Ours costs +8 B per entry whether TTLs are used or not (D3); Caffeine pays nothing without expiry and +40 B with it.
 
-**Next steps suggested by the results (not done):** (1) bound the expiry backlog under unthrottled inserts; (2) make mode B cheaper; (3) a full 3-fork run for headline numbers.
+**Next steps suggested by the results:** (1) bound the expiry backlog under unthrottled inserts, and (2) make mode B cheaper: both done in §10.7; (3) a full 3-fork run for headline numbers: not done.
+
+### 10.7 Fixes from the comparison (2026-11-26)
+
+**1. Shared expiry: the expiry backlog stays bounded under unthrottled inserts.**
+- **Cause:** one drainer at a time ran `expireKey` for every due entry (bin lock, removal, events), at most 1 024 entries per drain, and nothing slowed writers down. Four writers inserting at full speed outran it.
+- **Change:** the drainer still owns the wheel, but its walk no longer expires entries. It un-indexes each due node (`nextExpiry = null`, as before) and adds it to a batch of 64; full batches go onto a lock-free Treiber stack, `ExpiryWheel.due`.
+  - The drainer then expires batches until the stack is empty or its time budget runs out.
+  - **Every timed write that finds the stack non-empty pops and expires one batch** (`helpExpire`, at the start of `maybeDrain`).
+  - This includes factory caches, whose callers otherwise leave cleanup to the timekeeper: helping is bounded (64 keys) and happens only when expiry work is actually waiting.
+  - Expiry throughput therefore grows with the number of writers, and the extra work a writer takes on is bounded, without blocking anyone.
+- **Correctness** is unchanged:
+  - `expireKey` validates by key under the bin lock, so it is safe on any thread.
+  - A node handed off and then re-filed by a concurrent write is handled as before ("clear, then re-check").
+  - Reads still hide expired entries that wait in a batch.
+  - `expireNow()` and drains without a time budget empty the stack; `nextExpiryDelay()` returns 0 while batches wait; a partly filled batch is always handed off, never dropped.
+- **New test:** `sharedExpiryRemovesEveryKeyExactlyOnce`. Four writers insert 800 K distinct keys while another thread advances the clock; every key must get exactly one DELETED(EXPIRED), and `expiredCount` must equal the number inserted.
+- **Results** (unthrottled, 4 writers, 1 s TTL):
+  - Before: the backlog grew without bound; after 15 s the 2 GB heap was full and throughput fell to 0.37 M/s.
+  - After: **8.8–9.4 M inserts/s sustained over 30 s**, mean live ≈ 1.5–1.6× ideal (what 268 ms ticks imply), peaks 2.3–2.4×. For comparison, Caffeine reaches 3.6 M/s and Coherence 2.4 M/s.
+  - TTL write throughput without churn is unchanged (`putUpdate` 17.2 vs 17.3 ops/µs).
+
+**2. Cheaper mode B.**
+- **Cause:** `deliverAfterLock` did `ThreadLocal.set` and `ThreadLocal.remove` and allocated an `ArrayDeque` on every write.
+- **Change:** one per-thread `Delivering` object (created once, never removed) holds an `active` flag. The flattening queue is allocated only the first time a listener on that thread writes to a map. Semantics unchanged (`EventTest` flattening tests).
+
+| ops/µs | before | after | Caffeine same-thread |
+|---|---|---|---|
+| putRemove 1t | 7.8 | **13.1** | 13.2 (1 event/op vs our 2) |
+| putRemove 4t | 17.1 | **32.5** | 34.4 |
+| putUpdate 4t | 33 | **43.8** | 49.3 |
+
+Mode B now matches mode A (12.3 / 30.5 / 46.0) and Caffeine's same-thread listener. Result files: `docs/bench-results/2026-11-26-after-fixes/`.
 
 ## 11. `CacheFactory`: several independent caches in one application
 

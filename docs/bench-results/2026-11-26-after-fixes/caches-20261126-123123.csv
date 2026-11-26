@@ -1,0 +1,7 @@
+benchmark,mode,threads,impl,score,error,unit
+Ttl.putRemove,default,1,ocm,6.988788549945814,7.487256068165451,ops/us
+Ttl.putRemove,perEntry,1,ocm,7.0739037919958685,8.3800628236693,ops/us
+Ttl.putUpdate,default,1,ocm,17.15821010498626,1.328534434221892,ops/us
+Ttl.putUpdate,perEntry,1,ocm,17.351785438938794,1.0338578084105838,ops/us
+Ttl.putUpdate_4t,default,4,ocm,50.523473146506205,41.11791412961108,ops/us
+Ttl.putUpdate_4t,perEntry,4,ocm,50.46717002268486,31.58229043890702,ops/us

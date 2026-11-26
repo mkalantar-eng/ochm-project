@@ -528,4 +528,58 @@ class ExpiryTest {
         for (int k = 0; k < keys; k++)
             assertNull(m.get(k));
     }
+
+    /**
+     * Shared expiry (writers help the drainer with handed-off batches):
+     * with 4 writers inserting distinct keys while time advances, every
+     * key must expire exactly once: no duplicate and no lost expiry.
+     */
+    @Test
+    @org.junit.jupiter.api.Timeout(60)
+    void sharedExpiryRemovesEveryKeyExactlyOnce() throws Exception {
+        ObservableConcurrentHashMap<Integer,Integer> m =
+            new ObservableConcurrentHashMap<>(16, Duration.ofNanos(TICK), ticker);
+        java.util.concurrent.ConcurrentHashMap<Integer,Integer> seen = new java.util.concurrent.ConcurrentHashMap<>();
+        List<String> dup = java.util.Collections.synchronizedList(new ArrayList<>());
+        m.addMapListener(new MapListener<>() {
+            public void entryDeleted(MapEvent<Integer,Integer> e) {
+                if (!e.isExpired()) dup.add("explicit " + e.getKey());
+                else if (seen.merge(e.getKey(), 1, Integer::sum) > 1) dup.add("twice " + e.getKey());
+            }
+        }, false, Delivery.SYNC_UNDER_LOCK);
+        int writers = 4, perWriter = 200_000;
+        java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread clock = new Thread(() -> {
+            while (!done.get()) {
+                ticker.advance(TICK / 4);
+                Thread.onSpinWait();
+            }
+        });
+        clock.start();
+        List<Thread> ts = new ArrayList<>();
+        List<Throwable> errors = java.util.Collections.synchronizedList(new ArrayList<>());
+        for (int t = 0; t < writers; t++) {
+            final int base = t * perWriter;
+            Thread th = new Thread(() -> {
+                try {
+                    for (int i = 0; i < perWriter; i++)
+                        m.put(base + i, i);
+                } catch (Throwable e) {
+                    errors.add(e);
+                }
+            });
+            ts.add(th);
+            th.start();
+        }
+        for (Thread th : ts) th.join();
+        done.set(true);
+        clock.join();
+        ticker.advance(TICK * 10);
+        m.expireNow();
+        assertEquals(List.of(), errors);
+        assertEquals(List.of(), dup.subList(0, Math.min(5, dup.size())));
+        assertEquals(0, m.mappingCountNoDrain());
+        assertEquals(writers * perWriter, seen.size());
+        assertEquals(writers * perWriter, m.expiryStats().expiredCount());
+    }
 }

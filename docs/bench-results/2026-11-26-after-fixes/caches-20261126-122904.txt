@@ -1,0 +1,11 @@
+==== Cache comparison, ops/us (higher is better); (x) = ratio to ours  (JVM: 25.0.5.1+2-LTS, CPUs: 4) ====
+benchmark                        mode        t                    jdk                    ocm               ocmCache               caffeine              coherence
+Listener.putRemove               none        1                      -     24.03 ± 4.73 (1.00)                      -                      -                      -
+Listener.putRemove               sync        1                      -     13.08 ± 0.29 (1.00)                      -     13.17 ± 0.47 (1.01)                      -
+Listener.putRemove               underLock   1                      -     12.25 ± 0.01 (1.00)                      -                      -                      -
+Listener.putRemove_4t            none        4                      -     59.16 ±20.32 (1.00)                      -                      -                      -
+Listener.putRemove_4t            sync        4                      -     32.48 ± 0.82 (1.00)                      -     34.44 ±17.58 (1.06)                      -
+Listener.putRemove_4t            underLock   4                      -     30.47 ±16.27 (1.00)                      -                      -                      -
+Listener.putUpdate_4t            none        4                      -     80.09 ±211.55 (1.00)                      -                      -                      -
+Listener.putUpdate_4t            sync        4                      -     43.77 ±115.96 (1.00)                      -     49.30 ±86.28 (1.13)                      -
+Listener.putUpdate_4t            underLock   4                      -     45.95 ±24.84 (1.00)                      -                      -                      -
