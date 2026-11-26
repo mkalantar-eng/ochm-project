@@ -1,13 +1,13 @@
 # Session transcript: ConcurrentHashMap copy — benchmarking, padding fix, expiry, events and CacheFactory
 
-- **Session IDs:** `f4dee967-62a4-440e-bc90-35fde1994e27` (§1–21, 2026-11-23 – 2026-11-25); `97338bb7-cea8-4941-ab37-db5256b7378a` (§22–34, 2026-11-26)
+- **Session IDs:** `f4dee967-62a4-440e-bc90-35fde1994e27` (§1–21, 2026-11-23 – 2026-11-25); `97338bb7-cea8-4941-ab37-db5256b7378a` (§22–36, 2026-11-26)
 - **Dates:** 2026-11-23 – 2026-11-26
 - **Project:** `observable-map` (`switchx.research.ConcurrentHashMap`, a copy of the JDK 25 `java.util.concurrent.ConcurrentHashMap`, imported from tag `jdk-25.0.5.1-ga`; **renamed `switchx.research.ObservableConcurrentHashMap` in §31**, earlier sections keep the old name)
 - **Environment:** Linux, 8 CPUs, JDK 25.0.5.0.3 at `/opt/java/jdk-25.0.5.0.3` (default `java`/`mvn` run on JDK 1.8), Maven 3.9.9, JMH 1.37. **From §22:** 4 CPUs, JDK 25 at `/usr/lib/jvm/java-25-openjdk` (the `/opt/java` JDK is gone), Maven 3.9.4, JUnit 6.1.3.
 
 User messages are quoted verbatim. Assistant replies are reproduced in full or near full; tool activity (commands run, files edited) is summarized in *italic notes*.
 
-Commits produced on branch `expiry-events` (from `perf-benchmarks`, nothing pushed), §22–34:
+Commits produced on branch `expiry-events` (from `perf-benchmarks`, nothing pushed), §22–36 (later commits: see `git log`):
 
 ```
 cefd9d6 Refactor: ObservableMap interface, single flush on close, small cleanups
@@ -851,12 +851,45 @@ mvn -q test                    # 80 tests: ExpiryTest 26, DifferentialTest 3, Ev
 
 ---
 
+## 35. Comparing with Caffeine and Coherence CE 26
+
+> **User:** i want to compare the added features upon CHM peformance with their counterparts in Caffeine and oracle coherence ce 26
+
+*Checked Maven Central: Caffeine 3.3.1 and Coherence CE `26.1.0-0-0` (the version studied in §16). Inspected their APIs with `javap`: Coherence `LocalCache` extends `SafeHashMap` (lock-free reads, writes synchronized on the cache), `put(k, v, millis)`, `DEFAULT_UNITS = Integer.MAX_VALUE` (unlimited); Caffeine `Policy.VarExpiration.put(k, v, d, unit)`, removal/eviction listeners only (no insert events). Asked the user for scope.*
+
+> **User (answers):** all four feature groups (TTL read/write cost, expiry churn, listener cost, memory per entry); quick run first; results in the terminal plus files.
+
+*Added test-scope dependencies and benchmark code in `src/test/java/switchx/research/bench`: `CacheAdapters` (one interface over jdk / ocm / ocmCache / caffeine / coherence), `CacheTtlBenchmark`, `CacheListenerBenchmark`, `CacheCompareRunner` (pivot table), `CacheChurnRunner` (one JVM per variant; live entries sampled without triggering maintenance; `--rate` pacing), `CacheFootprintRunner` (serial GC, one JVM per variant); `bench.sh --caches | --churn | --footprint`.*
+
+**Found while running:**
+- Unthrottled churn: our expiry cannot keep up with 4 writers at ~7 M inserts/s (one drainer, 1 024 entries per drain, no writer backpressure). The backlog grows until the 2 GB heap is full. Added `--rate` so live/ideal can be compared at realistic rates.
+- Benchmark bug: Caffeine does not report a replacement by the identical value object, so `putUpdate_4t` listener rows measured nothing for Caffeine. Fixed (fresh value per write) and rerun.
+- Runner bug: the per-entry "ideal" used the 1 s base TTL instead of the 1.49 s mean. Corrected in the report and in the runner.
+
+**Results** (design §10.6):
+- Reads of TTL entries: a factory cache is about 4.4× Caffeine.
+- Per-entry TTL writes: 1.7–2.3× Caffeine. Coherence `LocalCache` is far behind under concurrency (cache-wide write monitor).
+- Our mode B listener is slower than mode A and 1.6–1.8× slower than Caffeine's same-thread listener.
+- Churn at 1–3 M/s: bounded (1.2–1.4× ideal).
+- Memory: +8 B per entry vs the JDK map; Caffeine +40 B and Coherence +79 B with expiry.
+
+---
+
+## 36. Results committed; next: bound the expiry backlog, cheaper mode B
+
+> **User:** update docs, commit the benchmarks and results then do next step 1 & 2
+
+*Copied the quick-pass result files to `docs/bench-results/2026-11-26-cache-comparison-quick/` (with a README; `target/` is not tracked), updated this file, and committed the benchmarks and results. Then started step 1 (keep the expiry backlog bounded under unthrottled inserts) and step 2 (make mode-B delivery cheaper).*
+
+---
+
 ## Appendix: open items at the end of the session
 
-- **Waiting for the user** to name the next step (§28).
+- **In progress:** next steps 1 and 2 from the comparison (§36).
+- Full 3-fork run of the cache comparison (§35).
 - Review items not done (§32): 6 (precomputed per-key registration arrays), 8 (wheel in its own class).
 - Phase 3 candidates (design §10): filter registration, `ExpiryPolicy`, expired-node dropping and copy-filing in `transfer`, optional `TimedNode` (removes the +8 B/node write cost), hierarchical wheel, mode C (user `Executor`), `entriesExpired(List)` batching.
 - Not done in phase 2: per-cache `keyType`/`valueType` checks; `ExpiryScheduler`/pacer for standalone maps (§5.4).
 - Benchmarks not yet run: cached tick vs `System.nanoTime()` on reads of TTL entries (design benchmark 2); B vs D listener crossover (§7.5, estimated ~1 µs).
 - Older optional items: `./bench.sh -f 5 --pollute ReadBenchmark.getMiss` to settle the +12 % `getMiss` difference; making `--pollute` the default in `CompareRunner`.
-- Everything through §34 is committed.
+- Everything through §36's commit of the benchmarks is committed; see `git log` for later commits.

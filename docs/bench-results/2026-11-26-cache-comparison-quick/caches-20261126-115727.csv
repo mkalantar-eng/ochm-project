@@ -1,0 +1,10 @@
+benchmark,mode,threads,impl,score,error,unit
+Listener.putUpdate_4t,async,4,ocmCache,13.902654473284306,14.584672723991824,ops/us
+Listener.putUpdate_4t,async,4,caffeine,21.02208108725112,26.619911636065027,ops/us
+Listener.putUpdate_4t,none,4,ocm,71.45054817054688,136.14951021570803,ops/us
+Listener.putUpdate_4t,none,4,caffeine,56.808646770550126,46.875532871647,ops/us
+Listener.putUpdate_4t,none,4,coherence,6.8132450128408,5.170445613936874,ops/us
+Listener.putUpdate_4t,sync,4,ocm,33.035870301891954,9.748323439724231,ops/us
+Listener.putUpdate_4t,sync,4,caffeine,52.20386536796349,41.91228820441445,ops/us
+Listener.putUpdate_4t,underLock,4,ocm,45.06189810111322,14.858299224323158,ops/us
+Listener.putUpdate_4t,underLock,4,coherence,5.243354697924308,1.4988715080441992,ops/us

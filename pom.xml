@@ -57,6 +57,19 @@
       <version>${jmh.version}</version>
       <scope>test</scope>
     </dependency>
+    <!-- Counterparts for the cache comparison benchmarks (CacheAdapters) -->
+    <dependency>
+      <groupId>com.github.ben-manes.caffeine</groupId>
+      <artifactId>caffeine</artifactId>
+      <version>${caffeine.version}</version>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.oracle.coherence.ce</groupId>
+      <artifactId>coherence</artifactId>
+      <version>${coherence.version}</version>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 
   <properties>
@@ -71,6 +84,8 @@
     <maven-compiler-plugin.version>3.16.0</maven-compiler-plugin.version>
     <maven-surefire-plugin.version>3.6.1</maven-surefire-plugin.version>
     <jmh.version>1.37</jmh.version>
+    <caffeine.version>3.3.1</caffeine.version>
+    <coherence.version>26.1.0-0-0</coherence.version>
 
     <!--
       ObservableConcurrentHashMap (copied from the JDK ConcurrentHashMap) uses java.base internals, so

@@ -9,6 +9,11 @@
 #   ./bench.sh --pollute               # warm both maps up with mixed key types (fair JIT type profiles)
 #   ./bench.sh -l                      # list benchmarks
 #
+# Cache comparison (ours vs Caffeine 3.3.1 vs Coherence CE 26.1 LocalCache):
+#   ./bench.sh --caches [--quick] [JMH options]   # TTL and listener cost (Cache*Benchmark)
+#   ./bench.sh --churn [--threads 4 --ttl-ms 1000 ...] [variant ...]   # expiry churn, live size
+#   ./bench.sh --footprint [--entries 1000000] [variant ...]           # bytes per entry
+#
 # Needs JDK 25: set JAVA_HOME_25=/path/to/jdk-25, otherwise the first of the
 # known install locations below that exists is used.
 set -euo pipefail
@@ -33,9 +38,16 @@ fi
 
 CP="target/test-classes:target/classes:$(cat target/bench.classpath)"
 
+MAIN=switchx.research.bench.CompareRunner
+case "${1:-}" in
+  --caches)    MAIN=switchx.research.bench.CacheCompareRunner; shift ;;
+  --churn)     MAIN=switchx.research.bench.CacheChurnRunner; shift ;;
+  --footprint) MAIN=switchx.research.bench.CacheFootprintRunner; shift ;;
+esac
+
 exec "$JAVA_HOME/bin/java" \
   --add-exports java.base/jdk.internal.misc=ALL-UNNAMED \
   --add-exports java.base/jdk.internal.util=ALL-UNNAMED \
   --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED \
   --add-exports java.base/jdk.internal.access=ALL-UNNAMED \
-  -cp "$CP" switchx.research.bench.CompareRunner "$@"
+  -cp "$CP" "$MAIN" "$@"

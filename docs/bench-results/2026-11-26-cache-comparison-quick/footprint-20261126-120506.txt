@@ -1,0 +1,13 @@
+variant                 bytes/entry         vs jdk
+jdk:none                       40.4           +0.0
+ocm:none                       48.4           +8.0
+ocm:default                    48.4           +8.0
+ocm:perEntry                   48.4           +8.0
+ocmCache:default               48.4           +8.0
+ocmCache:perEntry              48.4           +8.0
+caffeine:none                  40.4           +0.0
+caffeine:default               80.4          +40.0
+caffeine:perEntry              80.4          +40.0
+coherence:none                 79.2          +38.8
+coherence:default             119.6          +79.2
+coherence:perEntry            121.7          +81.3

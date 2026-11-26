@@ -661,6 +661,80 @@ The crossover is roughly where a listener takes longer than about 1 µs. **That 
 - Tests: shared `ManualTicker` and `Recorder` replace four and two copies; new `listenersSeeTheCacheThroughObservableMap`.
 - Deliberately not changed: the duplicated untimed/timed `putVal`/`replaceNode` (inlining), the per-method expiry logic in the compute family (mirrors the JDK structure), `WriteOp` as the mode-D queue item (saves an allocation), plain factory fields in the map (hot-path reads).
 
+### 10.6 Comparison with Caffeine 3.3.1 and Coherence CE 26.1 (quick pass, 2026-11-26)
+
+**Setup:** JDK 25.0.5, 4 CPUs, 2 GB heap. JMH with 1 fork, 3×1 s warm-up and 3×1 s measurement, so 4-thread rows have wide error bars. Implementations:
+- `ocm`: our standalone map.
+- `ocmCache`: a factory cache (timekeeper, cached tick).
+- `caffeine`: default executor.
+- `coherence`: `LocalCache`, unlimited units.
+- `jdk`: baseline.
+
+Commands: `./bench.sh --caches --quick`, `./bench.sh --churn [--rate N]`, `./bench.sh --footprint`. Raw files: `target/jmh-results/caches-*`, `churn-*`, `footprint-*`. Code: `src/test/java/switchx/research/bench/Cache*`.
+
+**TTL read/write cost** (ops/µs, 10 000 entries, TTLs of 1–2 h so nothing expires)
+
+| benchmark | TTL | jdk | ocm | ocmCache | caffeine | coherence |
+|---|---|---|---|---|---|---|
+| getHit 1t | none | 114 | 107 | 108 | 96 | 13.5 |
+| getHit 1t | default | – | 22.8 | **101** | 20.2 | 11.0 |
+| getHit 1t | per-entry | – | 23.1 | **101** | 12.3 | 11.0 |
+| getHit 4t | default | – | 83 | **390** | 83 | 32 |
+| putUpdate 1t | default | – | 17.3 | 17.3 | 15.3 | 5.7 |
+| putUpdate 1t | per-entry | – | **17.8** | 17.6 | 7.6 | 2.4 |
+| putUpdate 4t | per-entry | – | **52** | 50 | 30 | 1.2 |
+| putRemove 1t | none | 22.5 | 24.0 | 23.7 | 14.0 | 5.5 |
+| mixed 90/10 4t | per-entry | – | 95 | **207** | 44 | 14.5 |
+
+- **Reads of TTL entries:** a standalone map reads `System.nanoTime()` on each one, as Caffeine does, and lands at the same speed. A factory cache reads the timekeeper's cached tick and stays within ~6 % of no-TTL reads: about **4.4× Caffeine**.
+- **Writes:** with a default TTL we're on par with Caffeine. With per-entry TTLs we're **2.3× Caffeine at 1 thread and 1.7× at 4 threads**.
+- **Coherence `LocalCache`:** slow even without TTLs. Its reads update access statistics, and every write takes one cache-wide monitor, so at 4 threads it reaches only 2–8 % of our write speed.
+
+**Listener cost** (ops/µs, no TTL, one listener that increments a `LongAdder`)
+
+| benchmark | none (ocm / caffeine / coherence) | sync (ocm B / caffeine same-thread) | under lock (ocm A / coherence) | async (ocm D / caffeine commonPool) |
+|---|---|---|---|---|
+| putRemove 1t | 22.9 / 14.0 / 5.6 | 7.8 / 12.6 | 12.2 / 3.9 | 2.0 / 3.7 |
+| putRemove 4t | 57 / 36 / 3.4 | 17.1 / 30.5 | 29.4 / 2.7 | 6.9 / 13.3 |
+| putUpdate 4t | 71 / 57 / 6.8 | 33 / 52 | 45 / 5.2 | 13.9 / 21.0 |
+
+- **Event counts per operation differ.** Caffeine reports removals and replacements only, never inserts: `putRemove` gives it 1 event per operation where we and Coherence get 2. It also skips a replacement when the new value is the same object, so `putUpdate` writes a fresh value each time.
+- **Our mode B is slower than our mode A**, and Caffeine's same-thread listener is 1.6–1.8× faster than mode B. That holds on `putUpdate` too, where everyone gets one event. The likely cause is B's per-write `ThreadLocal` handling plus an `ArrayDeque` allocation for flattening. **This is the main improvement target for events.**
+- **Async:** Caffeine's async path is about 1.5–1.9× ours.
+  - Ours keeps per-key order and has bounded queues. At 4 threads it rejected about 7 % of events with a 65 536-slot queue per thread (D8), reported each through `rejectItem`, and the writers never blocked.
+  - Caffeine's async path has no ordering guarantee and an unbounded queue (`ForkJoinPool.commonPool`).
+- **Coherence's listeners** run while holding the cache monitor.
+
+**Expiry churn** (4 writers insert fresh keys; TTL 1 s, or 1–2 s per entry; live entries vs ideal = rate × mean TTL; per-entry ratios corrected for the 1.49 s mean TTL)
+
+| rate | variant | ocm | ocmCache | caffeine | coherence |
+|---|---|---|---|---|---|
+| 1 M/s | default: max/ideal | 1.28 | 1.31 | **1.07** | 1.33 |
+| 1 M/s | per-entry: max/ideal | 1.19 | 1.21 | 2.18 | 1.20 |
+| 3 M/s | default: max/ideal | 1.37 | 1.32 | 1.32 | 1.71 (reached only 2.1 M/s) |
+| 3 M/s | per-entry: max/ideal | **1.19** | 1.21 | 2.26 | 1.41 (reached only 1.9 M/s) |
+| unthrottled | default: write rate (M/s) | **7.6** | **7.9** | 3.6 | 2.4 |
+| unthrottled | default: max/ideal | 3.6, growing | 3.4, growing | 1.65 | 1.63 |
+
+- **At realistic rates,** our expired-entry backlog is bounded and close to tick granularity: about the same as Coherence, better than Caffeine's per-entry `TimerWheel`, and worse than Caffeine's expire-after-write deque.
+- **Only `ocmCache` cleans up when idle,** thanks to the timekeeper. The others keep their expired entries until the next call (Caffeine was configured without a `Scheduler`).
+- **Weakness found:** with writers inserting unthrottled, ours writes 2–3× faster than the others, but **expiry cannot keep up**.
+  - One drainer handles at most 1 024 entries per drain, and nothing slows writers down, so the backlog grows until the heap is full. A 15 s run at 2 GB fell to 0.37 M/s in GC.
+  - Caffeine avoids this with backpressure: a writer runs maintenance when its write buffer is full.
+  - Candidate fixes: writers help drain once the backlog passes a threshold, a larger budget while behind, or several drainers working on different slots.
+
+**Memory per entry** (1 M entries; keys and values not counted)
+
+| | jdk | ocm / ocmCache | caffeine | coherence |
+|---|---|---|---|---|
+| no TTL | 40.4 B | 48.4 B (+8) | 40.4 B (+0) | 79.2 B (+39) |
+| default TTL | – | 48.4 B (+8) | 80.4 B (+40) | 119.6 B (+79) |
+| per-entry TTL | – | 48.4 B (+8) | 80.4 B (+40) | 121.7 B (+81) |
+
+Ours costs +8 B per entry whether TTLs are used or not (D3); Caffeine pays nothing without expiry and +40 B with it.
+
+**Next steps suggested by the results (not done):** (1) bound the expiry backlog under unthrottled inserts; (2) make mode B cheaper; (3) a full 3-fork run for headline numbers.
+
 ## 11. `CacheFactory`: several independent caches in one application
 
 Modelled on Coherence's `CacheFactory.getCache(name)` and its cache-config name mapping. The factory is an **object, not only a static singleton**, so tests and separate subsystems can each have their own.

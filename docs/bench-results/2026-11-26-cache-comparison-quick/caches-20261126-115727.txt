@@ -1,0 +1,6 @@
+==== Cache comparison, ops/us (higher is better); (x) = ratio to ours  (JVM: 25.0.5.1+2-LTS, CPUs: 4) ====
+benchmark                        mode        t                    jdk                    ocm               ocmCache               caffeine              coherence
+Listener.putUpdate_4t            async       4                      -                      -     13.90 ±14.58 (1.00)     21.02 ±26.62 (1.51)                      -
+Listener.putUpdate_4t            none        4                      -     71.45 ±136.15 (1.00)                      -     56.81 ±46.88 (0.80)      6.81 ± 5.17 (0.10)
+Listener.putUpdate_4t            sync        4                      -     33.04 ± 9.75 (1.00)                      -     52.20 ±41.91 (1.58)                      -
+Listener.putUpdate_4t            underLock   4                      -     45.06 ±14.86 (1.00)                      -                      -      5.24 ± 1.50 (0.12)
