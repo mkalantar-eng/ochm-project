@@ -1021,6 +1021,40 @@ Design §10.11; results in `docs/bench-results/2026-11-26-absent-hit-precheck/`.
 
 *"update sesssion transacript then commit everything"*: transcript and open items updated, then §42 committed.
 
+## 43. `ochm-project` with modules `ochm` and `ochm-samples`
+
+*"rename the project dir. to ochm-project then introduce 2 maven modules: ochm and ochm-samples. the latter should include real world samples of ochm usage"*
+
+**Layout:**
+- Directory renamed `observable-map` → `ochm-project`. The Git remote is unchanged (`.../observable-map.git`).
+- Parent POM `ochm-project` (packaging `pom`): shared versions, JUnit, compiler and surefire settings (the `--add-exports` `argLine`).
+- `ochm`: the old `src/` and `bench.sh`, moved with `git mv` (history kept). It no longer declares slf4j/logback, which nothing used; ochm logs through `System.Logger`, so it has no runtime dependencies.
+- `ochm-samples`: depends on `ochm`.
+
+**Samples** (`switchx.research.samples`), each a small class with a deterministic test (manual `Ticker`, `TimekeeperMode.MANUAL`):
+
+| Sample | Problem | Shows |
+|---|---|---|
+| `sessions/SessionStore` | Web sessions with idle timeout and end-of-session cleanup | sliding expiry via `setTtl`, logout vs timeout from `entryDeleted`, `ASYNC` cleanup |
+| `ratelimit/FixedWindowRateLimiter` | N requests per client per window | atomic `merge`, TTL drops old windows, standalone map |
+| `readthrough/ProductCatalog` | Cache in front of a slow DB | `computeIfAbsent` loads once under a stampede, TTL, negative caching with a shorter TTL, invalidation |
+| `dedup/IdempotentConsumer` | Exactly-once over an at-least-once broker | `putIfAbsent` claim, TTL dedup window, `KEEP_TTL`, failure releases the claim |
+| `index/OrderStore` | Secondary index that never drifts | `SYNC_UNDER_LOCK` listener with per-key order, including expiry |
+| `changefeed/PriceFeedPublisher` | Stream changes to subscribers | `ASYNC` per-key-ordered delivery, expiry → delisted, `rejectItem` + `resync()` re-injecting through the ordered queue |
+
+**Bugs caught while writing the samples:**
+- `ProductCatalog`: shortening the TTL of a "not found" entry on every read would keep a probed unknown SKU alive forever. Now only the loading call shortens it, and a test probes every 5 s.
+- `OrderStore`: adding to the set returned by `computeIfAbsent` outside the atomic call can lose the add to a concurrent unlink. Now it adds inside `compute`.
+- `PriceFeedPublisher.resync`: calling the sink directly could deliver an old price after a newer one. It now re-injects with `replace(k, p, p, KEEP_TTL)`, which goes through the ordered queue.
+
+**Other files:**
+- `Demos` (real clock, short TTLs) and `ochm-samples/run.sh`. The script builds both modules in one reactor run, so the classpath is the fresh `ochm` jar.
+- `README.md` at the root and in `ochm-samples`.
+
+**Checks:** `mvn test` from the root passes (86 ochm + 19 samples tests), the sample tests passed 12 runs in a row, `ochm/bench.sh -l` lists all benchmarks, and `run.sh` runs all six demos. The old `target/` (build output only; result files are already in `docs/bench-results/`) was deleted.
+
+Committed.
+
 ---
 
 ## Appendix: open items at the end of the session

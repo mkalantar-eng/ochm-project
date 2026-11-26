@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>switchx.research</groupId>
+    <artifactId>ochm-project</artifactId>
+    <version>1.0-SNAPSHOT</version>
+  </parent>
+
+  <!-- Real-world usage samples of ochm; each has a runnable main (./run.sh) and a test. -->
+  <artifactId>ochm-samples</artifactId>
+  <name>ochm-samples</name>
+
+  <dependencies>
+    <dependency>
+      <groupId>switchx.research</groupId>
+      <artifactId>ochm</artifactId>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+</project>
