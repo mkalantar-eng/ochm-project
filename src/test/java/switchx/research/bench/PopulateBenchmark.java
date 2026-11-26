@@ -30,7 +30,7 @@ import org.openjdk.jmh.annotations.Threads;
 @Threads(1)
 public class PopulateBenchmark {
 
-    @Param({Maps.JDK, Maps.SWITCHX})
+    @Param({Maps.JDK, Maps.SWITCHX, Maps.CAFFEINE, Maps.COHERENCE})
     public String impl;
 
     @Param({"10000", "1000000"})

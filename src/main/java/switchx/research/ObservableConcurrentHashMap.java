@@ -3481,6 +3481,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /** Default drain budget: nanoseconds per run, checked every 16 nodes. */
     static final long DRAIN_TIME_BUDGET = 1_000_000L;
 
+    /** Minimum index garbage (nodes) before a compaction sweep starts. */
+    static final int COMPACT_SLACK = 4096;
+
     static final int DRAIN_IDLE = 0, DRAIN_REQUIRED = 1, DRAIN_PROCESSING = 2;
 
     /** Terminates every intake and slot list, so indexed nodes have non-null nextExpiry. */
@@ -3986,12 +3989,14 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                     Node<K,V> o = w.overdue;
                     n.nextExpiry = (o == null) ? END : o;
                     w.overdue = n;
+                    ++w.indexed;
                 }
                 else {
                     int i = d & mask;
                     Node<K,V> s = slots[i];
                     n.nextExpiry = (s == null) ? END : s;
                     slots[i] = n;
+                    ++w.indexed;
                 }
                 n = next;
             }
@@ -4017,7 +4022,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             boolean walked = walkWheel(w, nowTick, nodeBudget, timeBudget, start);
             handOff(w);                       // the partly filled batch
             expiredN = expireDue(w, timeBudget, start);
-            done = walked && w.due == null;
+            boolean compacted = compact(w, nodeBudget, timeBudget, start);
+            done = walked && compacted && w.due == null;
             return done;
         } finally {
             w.drainer = null;
@@ -4054,7 +4060,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 Node<K,V> next = r.nextExpiry;
                 int d = r.deadline;
                 if (d == 0)
-                    unindex(r);
+                    { unindex(r); --w.indexed; }
                 else if (d > nowTick) {              // extended meanwhile
                     int j = d & mask;
                     Node<K,V> s = slots[j];
@@ -4097,7 +4103,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                     Node<K,V> next = r.nextExpiry;
                     int d = r.deadline;
                     if (d == 0)
-                        unindex(r);
+                        { unindex(r); --w.indexed; }
                     else if (d > nowTick) {        // moved or beyond this revolution
                         int j = d & mask;
                         if (j == i) {
@@ -4125,6 +4131,90 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         }
     }
 
+    /**
+     * Drainer: drops index references that can no longer expire anything
+     * (design §5.7, "index compaction"). Removal does not unlink a node
+     * from the wheel (the lists are singly linked and owned by the
+     * drainer), so a removed node, with its key and value, stays indexed
+     * until its deadline: under put/remove churn with long TTLs the index
+     * would grow with the removal rate times the TTL. Once the index holds
+     * more than twice the entry count plus a slack (at least one wheel
+     * revolution of slots), this sweeps every slot, one budgeted step per
+     * drain, and unlinks each node that has no deadline, whose key is
+     * absent, or whose key maps to another node that is indexed itself or
+     * has no deadline. It keeps live nodes and the originals that stand in
+     * for an unindexed copy made by transfer/treeify (expireKey resolves
+     * those by key). A sweep costs O(index + slots) and starts only after
+     * at least that much garbage, so it is O(1) amortized per removal.
+     *
+     * @return true if no sweep is left in progress
+     */
+    private boolean compact(ExpiryWheel<K,V> w, int nodeBudget,
+                            long timeBudget, long start) {
+        final Node<K,V>[] slots = w.slots;
+        int i = w.compactSlot;
+        if (i < 0) {
+            long live = Math.max(sumCount(), 0L);
+            if (w.indexed <= 2L * live + Math.max(slots.length, COMPACT_SLACK))
+                return true;
+            i = 0;
+            w.compactSkip = 0;
+            ++w.compactions;
+        }
+        final Node<K,V> END = expiryEnd();
+        int visited = 0;
+        for (; i < slots.length; ++i) {
+            Node<K,V> pred = null, r = slots[i];
+            int pos = 0;                       // kept nodes before r
+            for (int s = w.compactSkip; s > 0 && r != null && r != END; --s, ++pos) {
+                pred = r;                      // validated by the previous step
+                r = r.nextExpiry;
+            }
+            w.compactSkip = 0;
+            ++visited;                         // the slot itself
+            while (r != null && r != END) {
+                if (visited >= nodeBudget ||
+                    (timeBudget > 0L && (visited & 15) == 15 &&
+                     ticker.read() - start > timeBudget)) {
+                    if (slots[i] == END)
+                        slots[i] = null;
+                    w.compactSlot = i;
+                    w.compactSkip = pos;
+                    ++w.budgetExhausted;
+                    return false;
+                }
+                ++visited;
+                Node<K,V> next = r.nextExpiry;
+                int d = r.deadline;
+                Node<K,V> p;
+                boolean garbage = d == 0 ||
+                    (p = findNode(r.hash, r.key)) == null ||
+                    (p != r && (p.nextExpiry != null || p.deadline == 0));
+                if (garbage) {
+                    if (pred == null)
+                        slots[i] = next;
+                    else
+                        pred.nextExpiry = next;
+                    --w.indexed;
+                    ++w.compacted;
+                    if (d == 0)
+                        unindex(r);                // re-files r if a deadline was set meanwhile
+                    else
+                        r.nextExpiry = null;       // unreachable from the table: never re-filed
+                }
+                else {
+                    pred = r;
+                    ++pos;
+                }
+                r = next;
+            }
+            if (slots[i] == END)
+                slots[i] = null;
+        }
+        w.compactSlot = -1;
+        return true;
+    }
+
     /** A batch of due nodes handed off for expireKey, with the tick they were found due at. */
     static final class DueBatch {
         static final int SIZE = 64;
@@ -4137,6 +4227,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /** Drainer: adds a due node to the batch being filled; publishes full batches. */
     private void toDue(ExpiryWheel<K,V> w, Node<K,V> r, int nowTick) {
+        --w.indexed;                        // r has left the wheel
         DueBatch b = w.filling;
         if (b != null && b.nowTick != nowTick) {
             handOff(w);                     // never drop a partly filled batch
@@ -4311,8 +4402,12 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * Finds the node for key in the table (no expiry check), or null.
      */
     final Node<K,V> findNode(Object key) {
+        return findNode(spread(key.hashCode()), key);
+    }
+
+    /** As findNode(key), for a key whose spread hash is h. */
+    final Node<K,V> findNode(int h, Object key) {
         Node<K,V>[] tab; Node<K,V> e; int n, eh; K ek;
-        int h = spread(key.hashCode());
         if ((tab = table) != null && (n = tab.length) > 0 &&
             (e = tabAt(tab, (n - 1) & h)) != null) {
             if ((eh = e.hash) == h) {
@@ -4586,6 +4681,20 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         return (r == null) ? 0L : r.sum();
     }
 
+    /** For tests: {indexed nodes, compaction sweeps started}, read under the drain. */
+    final long[] indexStats() {
+        ExpiryWheel<K,V> w;
+        if ((w = wheel) == null)
+            return new long[2];
+        int prev = acquireDrain(w);
+        try {
+            return new long[] { w.indexed, w.compactions };
+        } finally {
+            if (prev >= 0)
+                w.drainStatus = prev;
+        }
+    }
+
     public ExpiryStats expiryStats() {
         ExpiryWheel<K,V> w;
         if ((w = wheel) == null)
@@ -4637,6 +4746,12 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         volatile DueBatch due;
         DueBatch filling;                   // drainer only: batch being filled
         volatile Thread drainer;            // the thread inside drain(), or null
+        /* Index compaction (compact()); all drainer only. */
+        long indexed;                       // nodes in slots and overdue
+        int compactSlot = -1;               // slot the sweep resumes at; -1: no sweep
+        int compactSkip;                    // kept nodes at that slot's head
+        long compactions;                   // sweeps started
+        long compacted;                     // nodes unlinked by sweeps
 
         @SuppressWarnings("unchecked")
         ExpiryWheel(int nowTick, int slotCount) {

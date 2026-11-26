@@ -30,7 +30,7 @@ import org.openjdk.jmh.annotations.Threads;
 @State(Scope.Benchmark)
 public class WriteBenchmark {
 
-    @Param({Maps.JDK, Maps.SWITCHX})
+    @Param({Maps.JDK, Maps.SWITCHX, Maps.CAFFEINE, Maps.COHERENCE})
     public String impl;
 
     @Param({"1000", "1000000"})

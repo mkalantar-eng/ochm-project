@@ -28,8 +28,9 @@ import org.openjdk.jmh.runner.options.OptionsBuilder;
 import org.openjdk.jmh.runner.options.TimeValue;
 
 /**
- * Runs the benchmarks for the JDK ConcurrentHashMap and the switchx copy, then prints a
- * side-by-side comparison.
+ * Runs the standard map benchmarks for the JDK ConcurrentHashMap, the switchx copy
+ * (ObservableConcurrentHashMap), Caffeine and Coherence CE, then prints a side-by-side
+ * comparison with each column's difference to the JDK map.
  *
  * <p>Passes:
  * <ol>
@@ -90,9 +91,10 @@ public final class CompareRunner {
             return;
         }
 
+        // null: each benchmark's own @Param list (IterationBenchmark has jdk and switchx only)
         List<String> impls = cli.getParameter("impl").hasValue()
                 ? new ArrayList<>(cli.getParameter("impl").get())
-                : List.of(Maps.JDK, Maps.SWITCHX);
+                : null;
 
         String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + tag;
         Path outDir = Path.of("target", "jmh-results");
@@ -104,7 +106,7 @@ public final class CompareRunner {
         byColumn.put("main", run(cli, quick, impls, new String[0],
                 outDir.resolve("results-" + stamp + ".json")));
 
-        if (contendedVariant && impls.contains(Maps.SWITCHX)) {
+        if (contendedVariant && (impls == null || impls.contains(Maps.SWITCHX))) {
             byColumn.put(COL_SW_CONTENDED, run(cli, quick, List.of(Maps.SWITCHX),
                     new String[]{"-XX:-RestrictContended"},
                     outDir.resolve("results-" + stamp + "-unrestricted-contended.json")));
@@ -125,7 +127,8 @@ public final class CompareRunner {
         System.out.println("==== ConcurrentHashMap comparison  (JVM: " + System.getProperty("java.vm.name") + " "
                 + System.getProperty("java.runtime.version") + ", CPUs: " + Runtime.getRuntime().availableProcessors() + ") ====");
         System.out.println("key-type profile pollution: " + (pollute ? "ON (both maps warmed up with mixed key types)" : "off"));
-        System.out.println("delta: positive = switchx faster than jdk; '~' = difference within combined 99.9% error");
+        System.out.println("thrpt (ops/us): HIGHER is better; avgt (us/op, ms/op): LOWER is better");
+        System.out.println("delta: each column vs jdk; positive = faster than jdk; '~' = difference within combined 99.9% error");
         System.out.println();
         table.print(System.out, variant != null);
 
@@ -143,9 +146,11 @@ public final class CompareRunner {
         ChainedOptionsBuilder b = new OptionsBuilder().parent(cli);
 
         if (cli.getIncludes().isEmpty()) {
-            b.include(CompareRunner.class.getPackageName() + "\\..*Benchmark");
+            // the Cache* benchmarks have their own runner (CacheCompareRunner)
+            b.include(CompareRunner.class.getPackageName()
+                      + "\\.(Read|Write|Compute|Mixed|Populate|Iteration)Benchmark");
         }
-        b.param("impl", impls.toArray(String[]::new));
+        if (impls != null) b.param("impl", impls.toArray(String[]::new));
 
         List<String> jvmArgs = new ArrayList<>();
         jvmArgs.addAll(Arrays.asList(EXPORTS));
@@ -227,35 +232,55 @@ public final class CompareRunner {
                     : String.format(Locale.ROOT, "%.3f ± %.3f", c.score, c.error);
         }
 
+        static final List<String> IMPL_COLUMNS = List.of(COL_JDK, COL_SW, Maps.CAFFEINE, Maps.COHERENCE);
+
+        /** The columns present in this table, in a fixed order. */
+        List<String> columns(boolean withVariant) {
+            List<String> cols = new ArrayList<>();
+            for (String c : IMPL_COLUMNS)
+                if (rows.values().stream().anyMatch(r -> r.cells.containsKey(c))) cols.add(c);
+            if (withVariant) cols.add(COL_SW_CONTENDED);
+            return cols;
+        }
+
         void print(java.io.PrintStream out, boolean withVariant) {
-            String fmt = withVariant
-                    ? "%-50s %-13s %3s %-5s %-10s %24s %24s %11s %24s %11s%n"
-                    : "%-50s %-13s %3s %-5s %-10s %24s %24s %11s%n";
-            Object[] hdr = withVariant
-                    ? new Object[]{"Benchmark", "Params", "Thr", "Mode", "Unit", COL_JDK, COL_SW, "delta",
-                                   COL_SW_CONTENDED, "delta"}
-                    : new Object[]{"Benchmark", "Params", "Thr", "Mode", "Unit", COL_JDK, COL_SW, "delta"};
-            out.printf(fmt, hdr);
+            List<String> cols = columns(withVariant);
+            StringBuilder f = new StringBuilder("%-50s %-13s %3s %-5s %-10s");
+            List<Object> hdr = new ArrayList<>(List.of("Benchmark", "Params", "Thr", "Mode", "Unit"));
+            for (String c : cols) {
+                f.append(c.equals(COL_JDK) ? " %24s" : " %24s %11s");
+                hdr.add(c);
+                if (!c.equals(COL_JDK)) hdr.add("delta");
+            }
+            String fmt = f.append("%n").toString();
+            out.printf(fmt, hdr.toArray());
             for (Row row : rows.values()) {
-                Cell j = row.cells.get(COL_JDK), s = row.cells.get(COL_SW), v = row.cells.get(COL_SW_CONTENDED);
-                String unit = j != null ? j.unit : s != null ? s.unit : v != null ? v.unit : "";
-                Object[] vals = withVariant
-                        ? new Object[]{row.bench, row.params, row.threads, row.mode, unit,
-                                       fmt(j), fmt(s), delta(row, j, s), fmt(v), delta(row, j, v)}
-                        : new Object[]{row.bench, row.params, row.threads, row.mode, unit,
-                                       fmt(j), fmt(s), delta(row, j, s)};
-                out.printf(fmt, vals);
+                Cell j = row.cells.get(COL_JDK);
+                String unit = row.cells.values().stream().findFirst().map(c -> c.unit).orElse("");
+                List<Object> vals = new ArrayList<>(List.of(row.bench, row.params, row.threads, row.mode, unit));
+                for (String c : cols) {
+                    Cell x = row.cells.get(c);
+                    vals.add(fmt(x));
+                    if (!c.equals(COL_JDK)) vals.add(delta(row, j, x));
+                }
+                out.printf(fmt, vals.toArray());
             }
         }
 
         void csv(PrintWriter w) {
-            w.println("benchmark,params,threads,mode,unit,jdk,jdk_error,switchx,switchx_error,"
-                    + "switchx_unrestricted_contended,switchx_unrestricted_contended_error");
+            List<String> cols = columns(rows.values().stream().anyMatch(r -> r.cells.containsKey(COL_SW_CONTENDED)));
+            StringBuilder h = new StringBuilder("benchmark,params,threads,mode,unit");
+            for (String c : cols) {
+                String n = c.replace(' ', '_').replace("-", "");
+                h.append(',').append(n).append(',').append(n).append("_error");
+            }
+            w.println(h);
             for (Row row : rows.values()) {
-                Cell j = row.cells.get(COL_JDK), s = row.cells.get(COL_SW), v = row.cells.get(COL_SW_CONTENDED);
-                String unit = j != null ? j.unit : s != null ? s.unit : v != null ? v.unit : "";
-                w.printf(Locale.ROOT, "%s,\"%s\",%d,%s,%s,%s,%s,%s%n", row.bench, row.params, row.threads,
-                        row.mode, unit, num(j), num(s), num(v));
+                String unit = row.cells.values().stream().findFirst().map(c -> c.unit).orElse("");
+                StringBuilder l = new StringBuilder(String.format(Locale.ROOT, "%s,\"%s\",%d,%s,%s",
+                        row.bench, row.params, row.threads, row.mode, unit));
+                for (String c : cols) l.append(',').append(num(row.cells.get(c)));
+                w.println(l);
             }
         }
 

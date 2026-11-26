@@ -54,6 +54,7 @@ public final class CacheFootprintRunner {
         }
         String header = String.format(Locale.ROOT, "%-20s %14s %14s", "variant", "bytes/entry", "vs jdk");
         System.out.println("==== Retained heap per entry: " + entries + " entries, Integer keys/values not counted ====");
+        System.out.println("Legend: bytes/entry LOWER is better; vs jdk = extra bytes per entry over java.util.concurrent.ConcurrentHashMap");
         System.out.println(header);
         List<String> lines = new ArrayList<>();
         Double jdk = null;

@@ -1,0 +1,6 @@
+==== Cache comparison  (JVM: 25.0.5.1+2-LTS, CPUs: 4) ====
+Legend: ops/us, HIGHER is better; ± = 99.9% error; (x) = ratio to ours (ocm, or ocmCache where the row has no ocm): > 1.00 = faster than ours, < 1.00 = slower
+benchmark                        mode        t                    jdk                    ocm               ocmCache               caffeine              coherence
+Ttl.putRemove                    default     1                      -      7.20 ± 0.30 (1.00)      7.71 ± 0.27 (1.07)      5.97 ± 0.21 (0.83)      4.09 ± 0.05 (0.57)
+Ttl.putRemove                    none        1     22.83 ± 0.35 (0.95)     24.04 ± 0.19 (1.00)     24.06 ± 0.07 (1.00)     13.11 ± 0.83 (0.55)      5.56 ± 0.15 (0.23)
+Ttl.putRemove                    perEntry    1                      -      5.70 ± 0.15 (1.00)      7.41 ± 0.32 (1.30)      5.85 ± 0.27 (1.03)      3.16 ± 0.05 (0.55)

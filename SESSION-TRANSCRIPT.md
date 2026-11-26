@@ -899,12 +899,60 @@ mvn -q test                    # 80 tests: ExpiryTest 26, DifferentialTest 3, Ev
 
 81 tests pass, 3 runs. TTL write throughput is unchanged. Results in `docs/bench-results/2026-11-26-after-fixes/`. Committed afterwards.
 
+## 38. Standard suite with four implementations, complete long run, index-compaction fix
+
+*"commit changes. in your tables, add this legend that big/small numbers is better. add standard performance/throughtput tests to compare original CHM against our version, Caffeine & coherence ce 26. then do complete long run."*
+
+Steps 1 and 2 committed (`3c031a1`). Then:
+- **Legends** on every runner table and design-doc table: ops/µs, M/s: higher is better; µs/op, ms/op, bytes, live entries and max/ideal: lower is better.
+- **Standard suite with four implementations:**
+  - Read, Write, Compute, Mixed and Populate take `impl` ∈ {jdk, switchx, caffeine, coherence}. Caffeine is its unbounded cache via `asMap()`; Coherence is `LocalCache` behind a thin `ConcurrentMap` adapter (`CoherenceMap`). Iteration stays jdk/switchx only.
+  - `CompareRunner` prints one column per implementation, each with its Δ vs jdk.
+  - Its default pattern now excludes the Cache* benchmarks, which the long run had also run there by mistake.
+- **Long run** (about 4 h 20 min): standard suite, cache suite, churn at 1 M/s, 3 M/s and unthrottled, and memory per entry. Results and interpretation: design §10.8, `docs/bench-results/2026-11-26-long-run/`.
+
+*"how is the benchmark progressing?"*
+- `Ttl.putRemove` (`ocm:perEntry`, 1 h TTL) had run out of heap and its forked JVM hung for 35 minutes.
+- I killed that fork and started a watchdog for any further stuck forks. It never fired.
+- Cause: removal never unlinks a node from the expiry wheel, so removed entries stayed referenced until their deadline (removal rate × TTL).
+
+*"ok, fix the leak after the run finishes"*
+- **Index compaction** (design §5.7): the drainer counts the nodes in the wheel. When the count exceeds 2 × size + max(slots, 4096), it sweeps all slots in budgeted steps. It drops nodes whose key is absent, or whose key maps to another node that is indexed itself or has no deadline. It keeps the originals that stand in for unindexed transfer/treeify copies. O(1) amortized per removal.
+- **Two new tests (83 in total):**
+  - Both fail with compaction disabled.
+  - The stand-in test first passed even when stand-ins were dropped: sequential Integer keys put one node in each bin, so `transfer` moves nodes instead of copying them. With scrambled keys the test catches it (4 282 of 5 000 expired).
+- **Rerun of `Ttl.putRemove`, 3 forks, no OOM:**
+  - ocm 7.2 / 5.7, ocmCache 7.7 / 7.4, Caffeine 6.0 / 5.9, Coherence 4.1 / 3.2 ops/µs (default / per-entry TTL).
+  - The leak was not the main cause of the TTL-vs-no-TTL gap (24 ops/µs without TTL).
+
+Main long-run findings (§10.8):
+- **Standard suite:** ours within error of the JDK map on most rows. Caffeine's unbounded map is 20–52 % slower on writes but faster on `putIfAbsent` and `computeIfAbsent` hits (lock-free pre-check). Coherence is 36–98 % slower.
+- **Timed reads:** factory caches 4.5× Caffeine.
+- **Unthrottled churn:** 8.3–9.6 M/s, 2–3× Caffeine.
+- **Memory:** +8 B/entry vs +40 (Caffeine) and +79 (Coherence).
+- **Behind Caffeine:** async listeners (1.4–2.1×). Unexplained: `reduceValuesSequential` at 1 K (−28 %).
+
+## 39. Plain-language summary; everything committed
+
+*"add a section to the end of design document to explain in simple terms and clearly what done and the rational behind it. update session transcript. commit everything"*
+
+- **New design §14, "In plain words: what was done and why":**
+  - the goal and the one rule behind every decision (no locks on reads, no shared locks on writes, no cost for unused features);
+  - the eight building blocks with the reason for each: per-entry deadline, hide-don't-remove reads, inbox stacks plus a single-owner timer wheel, key-validated hints, bounded caller-thread cleanup with shared expiry, index compaction, listener modes A/B/D, `CacheFactory` with the timekeeper;
+  - a comparison table against Caffeine and Coherence, with "higher / lower is better" on each row;
+  - where we are behind;
+  - what was left out on purpose, and why.
+- **Committed everything from §38 and §39** (one commit): index-compaction fix and tests, four-implementation standard suite, legends, runner pattern fix, long-run results, design doc and transcript.
+
 ---
 
 ## Appendix: open items at the end of the session
 
-- Steps 1 and 2 (§37) are committed.
-- Full 3-fork run of the cache comparison (§35).
+- Steps 1 and 2 (§37) are committed. §38–39 (four-implementation standard suite, legends, long run, index compaction, plain-language summary) are committed.
+- From the long run (§38, design §10.8):
+  - profile mode D against Caffeine's async listener;
+  - profile `reduceValuesSequential` at 1 K (−28 %);
+  - add a lock-free pre-check for `putIfAbsent` and `computeIfAbsent` hits, as Caffeine does.
 - Review items not done (§32): 6 (precomputed per-key registration arrays), 8 (wheel in its own class).
 - Phase 3 candidates (design §10): filter registration, `ExpiryPolicy`, expired-node dropping and copy-filing in `transfer`, optional `TimedNode` (removes the +8 B/node write cost), hierarchical wheel, mode C (user `Executor`), `entriesExpired(List)` batching.
 - Not done in phase 2: per-cache `keyType`/`valueType` checks; `ExpiryScheduler`/pacer for standalone maps (§5.4).

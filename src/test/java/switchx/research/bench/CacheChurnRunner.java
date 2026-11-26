@@ -65,6 +65,8 @@ public final class CacheChurnRunner {
         System.out.println("ideal live = rate x mean TTL (perEntry TTLs span [TTL, 2 TTL), mean ~1.49 TTL);"
             + " max/ideal > 1 = expired entries kept beyond their TTL");
         System.out.println("(tick granularity alone allows ~1.3-1.5x for a 1 s TTL)");
+        System.out.println("Legend: Mops/s HIGHER is better; live mean, live max, max/ideal LOWER is better;"
+            + " idle end: 0 = cleaned up with no calls at all, otherwise LOWER is better");
         System.out.println(header);
         List<String> lines = new ArrayList<>();
         for (String v : variants) {

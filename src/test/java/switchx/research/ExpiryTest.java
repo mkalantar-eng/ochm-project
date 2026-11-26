@@ -582,4 +582,61 @@ class ExpiryTest {
         assertEquals(writers * perWriter, seen.size());
         assertEquals(writers * perWriter, m.expiryStats().expiredCount());
     }
+
+    // ---- index compaction (removed nodes must not pile up in the wheel)
+
+    @Test
+    void putRemoveChurnWithLongTtlKeepsTheIndexBounded() {
+        ObservableConcurrentHashMap<Integer,Integer> m =
+            new ObservableConcurrentHashMap<>(16, Duration.ofHours(1), ticker);
+        int live = 10_000;
+        for (int i = 0; i < live; i++)
+            m.put(i, i);
+        long maxIndexed = 0;
+        for (int i = 0; i < 2_000_000; i++) {
+            Integer k = live + (i & 0xFFFF);
+            m.put(k, k);
+            m.remove(k);
+            if ((i & 0x3FFF) == 0) {                 // a tick every 16k removals
+                ticker.advance(TICK);
+                maxIndexed = Math.max(maxIndexed, m.indexStats()[0]);
+            }
+        }
+        m.expireNow();
+        long[] st = m.indexStats();
+        assertTrue(st[1] > 0, "no compaction sweep ran");
+        assertTrue(st[0] <= 2L * live + ObservableConcurrentHashMap.WHEEL_SLOTS, "index after drain: " + st[0]);
+        // between ticks garbage grows by one tick's removals, plus a sweep's lag
+        assertTrue(maxIndexed < 4L * live + ObservableConcurrentHashMap.WHEEL_SLOTS + 2 * 0x4000,
+                   "index peaked at " + maxIndexed);
+        assertEquals(live, m.size());
+    }
+
+    @Test
+    void compactionKeepsLiveEntriesAndTheirStandInsAfterResize() {
+        // tiny initial capacity: the live keys are copied by several resizes,
+        // so the wheel references the originals, not the table's copies
+        ObservableConcurrentHashMap<Integer,Integer> m =
+            new ObservableConcurrentHashMap<>(16, Duration.ofHours(1), ticker);
+        int live = 5_000;
+        // scrambled keys (an odd multiplier is a bijection): bins hold several
+        // nodes with mixed split bits, so transfer copies most of them
+        // (sequential keys would give one node per bin, which is moved, not copied)
+        for (int i = 0; i < live; i++)
+            m.put(i * 0x61C88647, i, Duration.ofNanos(3 * TICK));
+        for (int i = 0; i < 200_000; i++) {     // churn on other keys: triggers sweeps
+            Integer k = (1_000_000 + (i & 0xFFF)) * 0x61C88647;
+            m.put(k, k);
+            m.remove(k);
+            if ((i & 0xFFFF) == 0)
+                m.expireNow();
+        }
+        m.expireNow();
+        assertTrue(m.indexStats()[1] > 0, "no compaction sweep ran");
+        assertEquals(live, m.mappingCountNoDrain());
+        ticker.advance(5 * TICK);
+        m.expireNow();
+        assertEquals(live, m.expiryStats().expiredCount());
+        assertEquals(0, m.mappingCountNoDrain());
+    }
 }

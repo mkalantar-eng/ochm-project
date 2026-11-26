@@ -87,9 +87,11 @@ public final class CacheCompareRunner {
         }
 
         StringBuilder out = new StringBuilder();
-        out.append("==== Cache comparison, ops/us (higher is better); (x) = ratio to ours  (JVM: ")
+        out.append("==== Cache comparison  (JVM: ")
            .append(System.getProperty("java.runtime.version")).append(", CPUs: ")
            .append(Runtime.getRuntime().availableProcessors()).append(") ====\n");
+        out.append("Legend: ops/us, HIGHER is better; ± = 99.9% error; (x) = ratio to ours (ocm, or ocmCache"
+                   + " where the row has no ocm): > 1.00 = faster than ours, < 1.00 = slower\n");
         out.append(String.format(Locale.ROOT, "%-32s %-10s %2s", "benchmark", "mode", "t"));
         for (String c : COLUMNS) out.append(String.format(Locale.ROOT, " %22s", c));
         out.append('\n');

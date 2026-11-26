@@ -35,7 +35,7 @@ public class ComputeBenchmark {
     @Param({"65536"})
     public int size;
 
-    @Param({Maps.JDK, Maps.SWITCHX})
+    @Param({Maps.JDK, Maps.SWITCHX, Maps.CAFFEINE, Maps.COHERENCE})
     public String impl;
 
     ConcurrentMap<Integer, Integer> map;

@@ -29,7 +29,7 @@ import org.openjdk.jmh.annotations.State;
 @State(Scope.Group)
 public class MixedBenchmark {
 
-    @Param({Maps.JDK, Maps.SWITCHX})
+    @Param({Maps.JDK, Maps.SWITCHX, Maps.CAFFEINE, Maps.COHERENCE})
     public String impl;
 
     @Param({"1000", "1000000"})

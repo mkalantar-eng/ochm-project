@@ -398,6 +398,33 @@ These are cheap counters, kept in `CounterCell`-style striped longs or written o
 - `pendingDueEstimate`: nodes left in slots ≤ `nowTick` when a drain stopped.
 - `rejectedEvents`: mode C/D queue-full rejections (D8).
 
+### 5.7 Index compaction (added 2026-11-26, after the long run)
+
+Removing an entry does not unlink its node from the wheel. The slot lists are singly linked and only the drainer touches them, so a writer cannot unlink a node there. A removed node therefore stays indexed, holding its key and value, until its deadline comes round. Under put/remove churn with long TTLs the index grows with removal rate × TTL. At 7 M removals/s with a 1 h TTL, a 2 GB heap fills in seconds; the long run found this (§10.8).
+
+**What the drainer does:**
+- It keeps `indexed`, a count of the nodes in slots and in the overdue list. Only the drainer writes it, so writers pay nothing for it.
+- At the end of each drain, a sweep starts if `indexed > 2 × size + max(slots, 4096)`.
+- The sweep walks every slot, one budgeted step per drain (the same node and time budgets as the walk). While it is unfinished, the drain status stays REQUIRED.
+- It unlinks a node when:
+  - the node has no deadline (handled as in `unindex`, so a deadline set meanwhile re-files it);
+  - its key is absent from the table;
+  - its key maps to another node that is indexed itself;
+  - its key maps to another node that has no deadline.
+- It keeps live nodes, and originals that stand in for an unindexed copy made by `transfer` or `treeify`. For those, `findNode` returns an unindexed copy with a deadline; `expireKey` resolves them by key when they come due.
+
+**Safety:**
+- A node judged garbage is unreachable from the current table: removed nodes are never relinked, and writers reach copies, not originals. So it can never be re-filed.
+- A racing write that gives a key's node a deadline files that node itself (`afterWrite`).
+- The checks are conservative. The only thing that can go wrong is that some garbage survives until the next sweep.
+
+**Cost:** one sweep costs O(index + slots), and starts only after at least `size + max(slots, 4096)` garbage nodes. That makes it O(1) amortized per removal.
+
+**Tests:**
+- `putRemoveChurnWithLongTtlKeepsTheIndexBounded`: 2 M put+remove with a 1 h TTL; the index stays below about 4 × size.
+- `compactionKeepsLiveEntriesAndTheirStandInsAfterResize`: uses scrambled keys so resizes really copy nodes. Every live entry must still expire after sweeps.
+- Both tests fail with compaction disabled. The second also fails when stand-ins are dropped (4 282 of 5 000 expire).
+
 ---
 
 ## 6. API
@@ -672,7 +699,7 @@ The crossover is roughly where a listener takes longer than about 1 µs. **That 
 
 Commands: `./bench.sh --caches --quick`, `./bench.sh --churn [--rate N]`, `./bench.sh --footprint`. Raw files: `target/jmh-results/caches-*`, `churn-*`, `footprint-*`. Code: `src/test/java/switchx/research/bench/Cache*`.
 
-**TTL read/write cost** (ops/µs, 10 000 entries, TTLs of 1–2 h so nothing expires)
+**TTL read/write cost** (ops/µs, 10 000 entries, TTLs of 1–2 h so nothing expires). *Higher is better.*
 
 | benchmark | TTL | jdk | ocm | ocmCache | caffeine | coherence |
 |---|---|---|---|---|---|---|
@@ -690,7 +717,7 @@ Commands: `./bench.sh --caches --quick`, `./bench.sh --churn [--rate N]`, `./ben
 - **Writes:** with a default TTL we're on par with Caffeine. With per-entry TTLs we're **2.3× Caffeine at 1 thread and 1.7× at 4 threads**.
 - **Coherence `LocalCache`:** slow even without TTLs. Its reads update access statistics, and every write takes one cache-wide monitor, so at 4 threads it reaches only 2–8 % of our write speed.
 
-**Listener cost** (ops/µs, no TTL, one listener that increments a `LongAdder`)
+**Listener cost** (ops/µs, no TTL, one listener that increments a `LongAdder`). *Higher is better.*
 
 | benchmark | none (ocm / caffeine / coherence) | sync (ocm B / caffeine same-thread) | under lock (ocm A / coherence) | async (ocm D / caffeine commonPool) |
 |---|---|---|---|---|
@@ -705,7 +732,7 @@ Commands: `./bench.sh --caches --quick`, `./bench.sh --churn [--rate N]`, `./ben
   - Caffeine's async path has no ordering guarantee and an unbounded queue (`ForkJoinPool.commonPool`).
 - **Coherence's listeners** run while holding the cache monitor.
 
-**Expiry churn** (4 writers insert fresh keys; TTL 1 s, or 1–2 s per entry; live entries vs ideal = rate × mean TTL; per-entry ratios corrected for the 1.49 s mean TTL)
+**Expiry churn** (4 writers insert fresh keys; TTL 1 s, or 1–2 s per entry; live entries vs ideal = rate × mean TTL; per-entry ratios corrected for the 1.49 s mean TTL). *max/ideal: lower is better (1.0 = expired entries removed instantly). Write rate: higher is better.*
 
 | rate | variant | ocm | ocmCache | caffeine | coherence |
 |---|---|---|---|---|---|
@@ -723,7 +750,7 @@ Commands: `./bench.sh --caches --quick`, `./bench.sh --churn [--rate N]`, `./ben
   - Caffeine avoids this with backpressure: a writer runs maintenance when its write buffer is full.
   - Candidate fixes: writers help drain once the backlog passes a threshold, a larger budget while behind, or several drainers working on different slots.
 
-**Memory per entry** (1 M entries; keys and values not counted)
+**Memory per entry** (1 M entries; keys and values not counted). *Lower is better.*
 
 | | jdk | ocm / ocmCache | caffeine | coherence |
 |---|---|---|---|---|
@@ -759,6 +786,8 @@ Ours costs +8 B per entry whether TTLs are used or not (D3); Caffeine pays nothi
 - **Cause:** `deliverAfterLock` did `ThreadLocal.set` and `ThreadLocal.remove` and allocated an `ArrayDeque` on every write.
 - **Change:** one per-thread `Delivering` object (created once, never removed) holds an `active` flag. The flattening queue is allocated only the first time a listener on that thread writes to a map. Semantics unchanged (`EventTest` flattening tests).
 
+*ops/µs, higher is better:*
+
 | ops/µs | before | after | Caffeine same-thread |
 |---|---|---|---|
 | putRemove 1t | 7.8 | **13.1** | 13.2 (1 event/op vs our 2) |
@@ -766,6 +795,109 @@ Ours costs +8 B per entry whether TTLs are used or not (D3); Caffeine pays nothi
 | putUpdate 4t | 33 | **43.8** | 49.3 |
 
 Mode B now matches mode A (12.3 / 30.5 / 46.0) and Caffeine's same-thread listener. Result files: `docs/bench-results/2026-11-26-after-fixes/`.
+
+### 10.8 Complete long run (2026-11-26)
+
+Settings: 4 CPUs, JDK 25.0.5.1. Standard suite: 2 forks with the polluted key-type profile. Cache suite: 3 forks × 5 × 1 s. Churn: 30 s measured. Files: `docs/bench-results/2026-11-26-long-run/`.
+
+**Defect found: removed entries stayed in the expiry index.**
+- What happened: `Ttl.putRemove` with a 1 h TTL ran out of heap.
+- Fix: index compaction, §5.7.
+- The `putRemove` rows below come from the rerun after the fix.
+- The other rows are unaffected: no other benchmark removes timed entries.
+
+**Standard suite.** Unbounded maps, no TTL, no listeners; Δ is the change vs `java.util.concurrent.ConcurrentHashMap`. Columns: jdk, ours, Caffeine (`asMap()`) and Coherence `LocalCache`. Selected rows; the full table is in `standard-table.txt`.
+
+*Legend: ops/µs and ms⁻¹: HIGHER is better; µs/op and ms/op: LOWER is better; Δ > 0 = faster than jdk; ~ = within the 99.9 % error.*
+
+| Benchmark | jdk | ours Δ | Caffeine Δ | Coherence Δ |
+|---|---|---|---|---|
+| getHit, 1 K, 1t (ops/µs) | 228 | −3.2 % | −7.2 % | −92 % |
+| getHitConcurrent, 1 M, 4t | 35.2 | +0.3 % ~ | +2.1 % ~ | −66 % |
+| getMiss, 1 K, 1t | 319 | +17 % | +2 % ~ | −91 % |
+| putRemove, 1 K, 1t | 22.2 | −5.6 % | −44 % | −75 % |
+| putRemoveConcurrent, 1 M, 4t | 17.0 | +4.3 % ~ | −31 % | −87 % |
+| putOverwriteConcurrent, 1 M, 4t | 18.2 | −6.3 % | −20 % | −85 % |
+| putIfAbsentHitConcurrent, 1 K, 4t | 462 | −4.7 % ~ | **+113 %** | −98 % |
+| computeIfAbsentHit, 64 K, 4t | 151 | +6.8 % ~ | **+28 %** | −97 % |
+| mergeSpread, 64 K, 4t | 60.9 | −8.5 % ~ | −52 % | −96 % |
+| Mixed writeHeavy, 1 M, 8t | 23.7 | −14 % | −24 % | −65 % |
+| Mixed readHeavy, 1 K, 8t | 497 | −4.6 % ~ | −16 % | −94 % |
+| populatePresized, 10 K (ms/op) | 0.219 | −8.6 % | −52 % | −83 % |
+| iterateValues, 1 M (µs/op) | 5 448 | −8.0 % | n/a | n/a |
+| reduceValuesSequential, 1 K (µs/op) | 4.62 | **−28 %** | n/a | n/a |
+
+Findings:
+- **Ours is within error of the JDK map on most rows.** The costs are:
+  - 3–9 % on single-thread reads and writes (the +8 B node, the `wheel == null` and `listeners == null` checks);
+  - 14 % on `writeHeavy` at 1 M (7 % with `-XX:-RestrictContended`);
+  - 6–15 % on full iteration of 1 M entries.
+- **`reduceValuesSequential` at 1 K is 28 % slower in both passes, so it is real.** It is not explained yet; to be profiled.
+- **Caffeine's unbounded map is 2–16 % slower on reads and 20–52 % slower on writes.** It wins `putIfAbsent` and `computeIfAbsent` hits (+113 %, +28 %) because it does a lock-free `get` before locking. The JDK map, and so ours, locks the bin even when the key is present. Ours could adopt that pre-check: a phase-3 candidate.
+- **Coherence `LocalCache` (synchronized writes, its own hash map) is 36–98 % slower everywhere.** Only `size()` while writing is faster.
+
+**Cache suite.** *Legend: ops/µs, HIGHER is better; (x) = ratio to ours (`ocm`; `ocmCache` where there is no `ocm` row).*
+
+| Benchmark | mode | ocm | ocmCache | Caffeine | Coherence |
+|---|---|---|---|---|---|
+| Ttl.getHit 1t | default | 22.4 | **101.8** | 20.7 (0.92) | 11.0 (0.49) |
+| Ttl.getHit 1t | perEntry | 22.4 | **102.5** | 12.9 (0.57) | 10.9 (0.49) |
+| Ttl.getHit_4t | default | 90.6 | **397** | 83.3 (0.92) | 31.7 (0.35) |
+| Ttl.mixed90_10_4t | perEntry | 89.2 | **209** | 45.4 (0.51) | 14.8 (0.17) |
+| Ttl.putUpdate 1t | perEntry | 17.4 | 17.6 | 8.4 (0.48) | 2.4 (0.14) |
+| Ttl.putUpdate_4t | perEntry | 50.5 | 48.2 | 30.9 (0.61) | 1.6 (0.03) |
+| Ttl.putRemove 1t (rerun) | default | 7.2 | 7.7 | 6.0 (0.83) | 4.1 (0.57) |
+| Ttl.putRemove 1t (rerun) | perEntry | 5.7 | 7.4 | 5.9 (1.03) | 3.2 (0.55) |
+| Listener.putRemove_4t | none | 58.4 | – | 36.0 (0.62) | 3.8 (0.07) |
+| Listener.putRemove_4t | sync / underLock | 28.5 / 31.1 | – | 34.5 (1.21) | 2.5 (0.08) |
+| Listener.putUpdate_4t | sync / underLock | 42.0 / 46.8 | – | 48.8 (1.16) | 5.1 (0.11) |
+| Listener.putUpdate_4t | async | – | 14.1 | 19.8 (1.40) | – |
+| Listener.putRemove_4t | async | – | 6.8 | 14.1 (2.09) | – |
+
+Findings:
+- **Reads of timed entries:**
+  - A factory cache (cached tick from the timekeeper) reads at the speed of an untimed map: about 100 ops/µs, 4.5× Caffeine and 9× Coherence.
+  - A standalone map pays `System.nanoTime()` on each read of a timed entry, about 22 ops/µs, on par with Caffeine.
+- **Timed writes:**
+  - Ours ≈ Caffeine with the default TTL.
+  - 1.6–2× Caffeine with per-entry TTLs (Caffeine's variable expiry uses a hierarchical timer wheel that it maintains on each write).
+  - 3–30× Coherence.
+- **`putRemove` with TTL:**
+  - The standalone map with per-entry TTLs (5.7) is now below the factory cache (7.4): without a timekeeper, the writer itself runs the compaction sweeps.
+  - Both still match or beat Caffeine.
+- **Async listeners (mode D) lose to Caffeine by 1.4–2.1×:**
+  - Caffeine reports one event per `putRemove`; we report two.
+  - Its removal listener goes to `ForkJoinPool.commonPool` as cheap tasks; ours goes through one MPSC lane per key hash plus a wake-up.
+  - It is the one place where we are clearly behind; to be profiled (lane contention vs wake-up cost).
+- **Sync and under-lock listeners:** about 0.85× Caffeine's same-thread listener on 4 threads (we deliver 2 events per `putRemove`, it delivers 1), and 3–12× Coherence.
+
+**Expiry churn** (4 writers, 1 s base TTL; per-entry mean 1.49 s). *Legend: M/s HIGHER is better; max/ideal LOWER is better (1.0 = nothing kept beyond its TTL; 268 ms ticks alone allow ≈ 1.3–1.5×).*
+
+| Rate | ocm default | ocmCache default | Caffeine default | Coherence default | ocm perEntry | ocmCache perEntry | Caffeine perEntry | Coherence perEntry |
+|---|---|---|---|---|---|---|---|---|
+| 1 M/s: max/ideal | 1.28 | 1.31 | 1.08 | 1.30 | 1.21 | 1.25 | 2.33 | 1.20 |
+| 3 M/s: achieved M/s | 3.00 | 3.00 | 3.01 | **2.19** | 3.00 | 3.00 | 2.83 | **1.83** |
+| 3 M/s: max/ideal | 1.37 | 1.32 | 1.34 | 1.67 | 1.22 | 1.22 | 2.35 | 1.47 |
+| unthrottled: M/s | **9.28** | **9.55** | 4.20 | 2.18 | **8.32** | **8.50** | 2.86 | 1.84 |
+| unthrottled: max/ideal | 2.17 | 2.54 | 2.20 | 1.76 | 1.69 | 2.03 | 2.35 | 1.46 |
+
+Findings:
+- **Throughput:** ours sustains 8.3–9.6 M inserts/s over 30 s, 2–3× Caffeine and 4–5× Coherence.
+- **Memory under churn:**
+  - With the default TTL, ours keeps expired entries a little longer than Caffeine at 1 M/s (1.3× vs 1.1×, our 268 ms tick) and as long at 3 M/s. With per-entry TTLs it keeps them for less time (1.2× vs Caffeine's 2.3×).
+  - Coherence keeps the least, but it cannot reach 3 M/s.
+- **When writes stop:** only factory caches clean up (the timekeeper empties them to 0); the others keep expired entries until the next access.
+
+**Memory per entry** (1 M entries, keys and values not counted). *Legend: bytes/entry, LOWER is better.*
+
+| | no TTL | default TTL | per-entry TTL |
+|---|---|---|---|
+| JDK map | 40.4 | – | – |
+| ours | 48.4 | 48.4 | 48.4 |
+| Caffeine | 40.4 | 80.4 | 80.4 |
+| Coherence | 79.2 | 119.6 | 121.2 |
+
+Ours adds a flat 8 B per entry; Caffeine adds 40 B and Coherence 79–81 B once expiry is used.
 
 ## 11. `CacheFactory`: several independent caches in one application
 
@@ -880,3 +1012,96 @@ The table below is the analysis that led to the decision. The settled design is 
 | D13 | Monitoring | **`stats()`** now; JMX later. |
 | D14 | Non-goals | **Kept out:** sliding/access expiry, size-based eviction, read events, before-change events. |
 | D15 | Branch | **New branch `expiry-events`** from `perf-benchmarks`. |
+
+---
+
+## 14. In plain words: what was done and why
+
+This section summarizes the whole work without the details. The sections above hold the details; the numbers come from the long run (§10.8).
+
+### 14.1 The goal
+
+Java's `ConcurrentHashMap` is fast because:
+- reads never lock;
+- writes lock only one small bin;
+- nothing is shared between threads that does not need to be.
+
+We wanted two cache features on top of it without losing that speed:
+1. **Entries that expire** after a time-to-live (TTL), set for the whole map or per entry.
+2. **Events**: a listener is told when an entry is inserted, updated, removed or expires.
+
+So the rule for every decision was: **if a feature would make reads lock, make writes share a lock, or add work for maps that don't use the feature, find another way.**
+
+### 14.2 What was built, and why each piece looks the way it does
+
+**1. Each entry carries its own deadline (one `int`, +8 bytes per entry).**
+- The deadline is stored in coarse steps ("ticks") of about a quarter second.
+- *Why:* a 4-byte number is the cheapest possible marker. Coarse ticks keep the expiry index small: thousands of entries that expire in the same quarter second share one place.
+- The price: an entry can stay around up to one tick longer than its TTL, but never shorter.
+
+**2. Reads only hide expired entries; they never remove them.**
+- *Why:* removing needs a lock, and lock-free reads are the most valuable property of the map.
+- A read that finds an expired entry simply answers "not there". The entry is physically removed later by a write or by cleanup.
+
+**3. The expiry index: per-thread "inboxes" feeding a wheel that only one thread at a time touches.**
+- When a write sets a deadline, it pushes the entry onto one of several small lock-free stacks (one atomic step). Different threads use different stacks, so they don't collide.
+- One thread at a time (the "drainer") moves those entries into a **timer wheel**: an array of 4096 slots, one per tick, like the hours on a clock face. Entries due at tick *t* sit in slot *t*.
+- *Why:* writers never wait for each other or for the cleaner. The wheel needs no lock because only one thread works on it, and both adding and finding due entries cost O(1).
+
+**4. The index holds "hints", and every hint is checked against the map before acting.**
+- `ConcurrentHashMap` copies entries when it grows its table. An index that relied on the exact entry object would lose track of them.
+- So when an entry looks due, the cleaner looks the **key** up in the map, under that key's bin lock, and acts on what it finds there.
+- *Why:* this makes the index robust against resizes, tree conversions and concurrent updates, at the cost of one lookup per expiry.
+
+**5. Cleanup runs on the threads that already use the map, in small bounded pieces.**
+- At most once per tick, one writer becomes the drainer and processes due slots. Each run is capped (1024 entries or 1 ms), so no caller ever stalls for long.
+- When there is more due work than one drainer can do (very fast inserts), due entries are packed into batches of 64. **Every writer that comes along takes one batch** ("shared expiry").
+- *Why:* the requirement was "the map starts no threads of its own". Sharing the work means cleanup speeds up with the number of writers. That is how ours sustains 8–9 M inserts/s with expiry while staying bounded (Caffeine: 3–4 M/s).
+
+**6. Removed entries are swept out of the index (added after the long run).**
+- Removing an entry does not take it out of the wheel: the wheel's lists are one-directional, and only the cleaner may touch them.
+- With long TTLs and many removals, these dead references piled up until memory ran out. The long benchmark found this.
+- The cleaner now counts what the wheel holds. When the wheel holds more than about twice the live entries, it sweeps the wheel in small steps and drops the dead references.
+- *Why this way:* writers pay nothing extra, and the sweep's cost is spread so that each removal costs a small constant amount on average.
+
+**7. Events, with a choice of where the listener runs.**
+
+| Mode | Where the listener runs | Why you'd pick it |
+|---|---|---|
+| A | On the writing thread, *while* the key's lock is held | Events for one key arrive strictly in order; the listener must be very fast |
+| B (default) | On the writing thread, *right after* the lock is released | Cheap, keeps the lock short, the writer sees its own events immediately |
+| D | On a few background threads owned by the `CacheFactory` | Slow listeners don't slow writers; events for one key still keep their order (one queue per key hash) |
+
+- If a mode-D queue is full, the event is **rejected**: the listener is told what it missed, and a counter goes up. The writer is never blocked and nothing is dropped silently.
+- *Why:* every listener style has a cost, and the right trade-off depends on the listener. Maps with no listeners pay only a `null` check.
+
+**8. `CacheFactory`: several named caches, plus one optional "timekeeper" thread.**
+- The factory creates and manages caches, the event threads (mode D), and a single timekeeper thread. About 30 times a second, the timekeeper stores the current tick, and every tick it cleans every cache.
+- *Why:*
+  - Reading the system clock on every read of a timed entry is what makes timed reads slow. With the stored tick, **timed reads in a factory cache are as fast as untimed ones**: about 100 ops/µs, 4.5× Caffeine.
+  - Idle caches also get cleaned. Standalone maps (no factory) keep the no-thread behavior.
+
+### 14.3 How it compares (long run, 4 CPUs)
+
+| Aspect | Ours | Caffeine 3.3 | Coherence CE 26.1 |
+|---|---|---|---|
+| Plain map speed vs the JDK map | about equal (−3 to −9 % on some single-thread rows) | reads −2 to −16 %, writes −20 to −52 % | −36 to −98 % |
+| Read of an entry with a TTL (factory cache, ops/µs, higher is better) | **~100** | 13–21 | 11 |
+| Inserts with expiry, unthrottled (M/s, higher is better) | **8.3–9.6** | 2.9–4.2 | 1.8–2.2 |
+| Extra memory per entry with expiry (bytes, lower is better) | **+8** | +40 | +79 |
+| Background listener (ops/µs, higher is better) | 6.8–14.1 | **14.1–19.8** | n/a |
+
+**Where we are behind, and what is left to do:**
+- **Background (mode D) listeners:** 1.4–2.1× slower than Caffeine's.
+- **`putIfAbsent`/`computeIfAbsent` on an existing key:** Caffeine first checks without locking. We could copy that.
+- **One iteration benchmark** (`reduceValuesSequential` on small maps): 28 % slower than the JDK map, cause unknown.
+- **Standalone maps** read the system clock on each timed read, so they are only as fast as Caffeine there.
+
+### 14.4 What was deliberately left out
+
+- **No expire-after-access:** it would turn every read into a write.
+- **No size-based eviction:** it needs shared access-order bookkeeping, which is a hot spot.
+- **No read events.**
+- **No "before change" hooks.**
+
+Each of these would cost the lock-free reads or the per-bin locking that made `ConcurrentHashMap` worth starting from (§1, §13 D14).

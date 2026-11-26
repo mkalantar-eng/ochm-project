@@ -1,0 +1,14 @@
+benchmark,mode,threads,impl,score,error,unit
+Ttl.putRemove,default,1,ocm,7.201368454637499,0.2964115593201172,ops/us
+Ttl.putRemove,default,1,ocmCache,7.708089519250452,0.26886416423660936,ops/us
+Ttl.putRemove,default,1,caffeine,5.966009630367215,0.2127099636726353,ops/us
+Ttl.putRemove,default,1,coherence,4.090122499958007,0.04699513954970674,ops/us
+Ttl.putRemove,none,1,jdk,22.827254413685,0.3471757563036817,ops/us
+Ttl.putRemove,none,1,ocm,24.041717854566876,0.1881181695414686,ops/us
+Ttl.putRemove,none,1,ocmCache,24.059271923801937,0.06827237847966344,ops/us
+Ttl.putRemove,none,1,caffeine,13.112543699305554,0.8264324194189215,ops/us
+Ttl.putRemove,none,1,coherence,5.5589904156630805,0.14545688690630973,ops/us
+Ttl.putRemove,perEntry,1,ocm,5.6951609351303,0.1530929967293227,ops/us
+Ttl.putRemove,perEntry,1,ocmCache,7.40820943222908,0.3156679576730668,ops/us
+Ttl.putRemove,perEntry,1,caffeine,5.8486787201495485,0.27151243685661564,ops/us
+Ttl.putRemove,perEntry,1,coherence,3.15766357691286,0.0521722931008642,ops/us

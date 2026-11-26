@@ -10,13 +10,19 @@ import java.util.concurrent.ConcurrentMap;
  * <ul>
  *   <li>{@code jdk}     - {@link java.util.concurrent.ConcurrentHashMap} from the running JDK (unmodified)</li>
  *   <li>{@code switchx} - {@link switchx.research.ObservableConcurrentHashMap} (the modified copy)</li>
+ *   <li>{@code caffeine} - Caffeine 3.3.1 unbounded cache, {@code asMap()} view (no expiry, no listener)</li>
+ *   <li>{@code coherence} - Coherence CE 26.1 {@code LocalCache}, unlimited units, no expiry
+ *       ({@link CoherenceMap})</li>
  * </ul>
+ * {@code IterationBenchmark} uses ConcurrentHashMap-only bulk operations and runs jdk and switchx only.
  * JMH runs every parameter combination in its own forked JVM, so each JVM only ever
  * loads/uses one implementation and all call sites stay monomorphic.
  */
 final class Maps {
     static final String JDK = "jdk";
     static final String SWITCHX = "switchx";
+    static final String CAFFEINE = "caffeine";
+    static final String COHERENCE = "coherence";
 
     /** Set by CompareRunner --pollute: -Dbench.pollute=true. */
     static final boolean POLLUTE = Boolean.getBoolean("bench.pollute");
@@ -33,7 +39,7 @@ final class Maps {
     private record PollKey(int id) {}
 
     /**
-     * Makes the JIT type profiles of both map classes look like real-world use with many key
+     * Makes the JIT type profiles of every map class look like real-world use with many key
      * types, before any benchmark code runs.
      *
      * <p>The JDK's ConcurrentHashMap is shared with the JDK itself and with JMH, so call sites
@@ -54,13 +60,16 @@ final class Maps {
             keys[3][i] = new PollKey(i);
             keys[4][i] = i + 100_000;           // Integer too, as in real use
         }
+        // java.util.Map: LocalCache is not a ConcurrentMap (its methods are atomic anyway)
         @SuppressWarnings("unchecked")
-        ConcurrentMap<Object, Object>[] maps = new ConcurrentMap[] {
+        java.util.Map<Object, Object>[] maps = new java.util.Map[] {
                 new java.util.concurrent.ConcurrentHashMap<>(),
-                new switchx.research.ObservableConcurrentHashMap<>()
+                new switchx.research.ObservableConcurrentHashMap<>(),
+                com.github.benmanes.caffeine.cache.Caffeine.newBuilder().build().asMap(),
+                new com.tangosol.net.cache.LocalCache()
         };
         long sink = 0;
-        for (ConcurrentMap<Object, Object> m : maps) {
+        for (java.util.Map<Object, Object> m : maps) {
             for (int r = 0; r < rounds; r++) {
                 Object k = keys[r % 5][(r / 5) & (keySpace - 1)];
                 m.put(k, k);
@@ -83,14 +92,21 @@ final class Maps {
         return switch (impl) {
             case JDK -> new java.util.concurrent.ConcurrentHashMap<>();
             case SWITCHX -> new switchx.research.ObservableConcurrentHashMap<>();
+            case CAFFEINE -> com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
+                                 .<Integer, Integer>build().asMap();
+            case COHERENCE -> new CoherenceMap();
             default -> throw new IllegalArgumentException("unknown impl: " + impl);
         };
     }
 
+    /** As create(impl), presized; LocalCache has no capacity argument, so coherence is not presized. */
     static ConcurrentMap<Integer, Integer> create(String impl, int initialCapacity) {
         return switch (impl) {
             case JDK -> new java.util.concurrent.ConcurrentHashMap<>(initialCapacity);
             case SWITCHX -> new switchx.research.ObservableConcurrentHashMap<>(initialCapacity);
+            case CAFFEINE -> com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
+                                 .initialCapacity(initialCapacity).<Integer, Integer>build().asMap();
+            case COHERENCE -> new CoherenceMap();
             default -> throw new IllegalArgumentException("unknown impl: " + impl);
         };
     }
@@ -128,11 +144,16 @@ final class Maps {
     }
 
     static void checkImpl(Object map, String impl) {
-        String expected = JDK.equals(impl)
-                ? "java.util.concurrent.ConcurrentHashMap"
-                : "switchx.research.ObservableConcurrentHashMap";
-        if (!map.getClass().getName().equals(expected)) {
-            throw new IllegalStateException("expected " + expected + " but got " + map.getClass());
+        String name = map.getClass().getName();
+        boolean ok = switch (impl) {
+            case JDK -> name.equals("java.util.concurrent.ConcurrentHashMap");
+            case SWITCHX -> name.equals("switchx.research.ObservableConcurrentHashMap");
+            case CAFFEINE -> name.startsWith("com.github.benmanes.caffeine.cache.");
+            case COHERENCE -> map instanceof CoherenceMap;
+            default -> false;
+        };
+        if (!ok) {
+            throw new IllegalStateException("impl " + impl + " but got " + map.getClass());
         }
     }
 }
