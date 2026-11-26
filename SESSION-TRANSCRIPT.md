@@ -1,15 +1,18 @@
 # Session transcript: ConcurrentHashMap copy — benchmarking, padding fix, expiry, events and CacheFactory
 
-- **Session IDs:** `f4dee967-62a4-440e-bc90-35fde1994e27` (§1–21, 2026-11-23 – 2026-11-25); `97338bb7-cea8-4941-ab37-db5256b7378a` (§22–30, 2026-11-26)
+- **Session IDs:** `f4dee967-62a4-440e-bc90-35fde1994e27` (§1–21, 2026-11-23 – 2026-11-25); `97338bb7-cea8-4941-ab37-db5256b7378a` (§22–34, 2026-11-26)
 - **Dates:** 2026-11-23 – 2026-11-26
-- **Project:** `observable-map` (`switchx.research.ConcurrentHashMap`, a copy of the JDK 25 `java.util.concurrent.ConcurrentHashMap`, imported from tag `jdk-25.0.5.1-ga`)
+- **Project:** `observable-map` (`switchx.research.ConcurrentHashMap`, a copy of the JDK 25 `java.util.concurrent.ConcurrentHashMap`, imported from tag `jdk-25.0.5.1-ga`; **renamed `switchx.research.ObservableConcurrentHashMap` in §31**, earlier sections keep the old name)
 - **Environment:** Linux, 8 CPUs, JDK 25.0.5.0.3 at `/opt/java/jdk-25.0.5.0.3` (default `java`/`mvn` run on JDK 1.8), Maven 3.9.9, JMH 1.37. **From §22:** 4 CPUs, JDK 25 at `/usr/lib/jvm/java-25-openjdk` (the `/opt/java` JDK is gone), Maven 3.9.4, JUnit 6.1.3.
 
 User messages are quoted verbatim. Assistant replies are reproduced in full or near full; tool activity (commands run, files edited) is summarized in *italic notes*.
 
-Commits produced on branch `expiry-events` (from `perf-benchmarks`, nothing pushed), §22–30:
+Commits produced on branch `expiry-events` (from `perf-benchmarks`, nothing pushed), §22–34:
 
 ```
+cefd9d6 Refactor: ObservableMap interface, single flush on close, small cleanups
+04cceda Rename switchx.research.ConcurrentHashMap to ObservableConcurrentHashMap
+24878a0 Add session transcript; make bench.sh find JDK 25
 996c0ce Add mode D async event delivery and destroyCacheNow (phase 2 step 3)
 b7569be Add CacheFactory, named caches and the shared timekeeper (phase 2 step 2)
 a9c6947 Add map events: listeners, causes, delivery modes A/B, clear modes
@@ -806,7 +809,7 @@ This session's ID is **`f4dee967-62a4-440e-bc90-35fde1994e27`** (read from the s
 
 ```
 export JAVA_HOME=/usr/lib/jvm/java-25-openjdk PATH=/usr/lib/jvm/java-25-openjdk/bin:$PATH
-mvn -q test                    # 79 tests: ExpiryTest 26, DifferentialTest 3, EventTest 17, FactoryTest 18, AsyncEventTest 15
+mvn -q test                    # 80 tests: ExpiryTest 26, DifferentialTest 3, EventTest 17, FactoryTest 19, AsyncEventTest 15 (79 before §33)
 ./bench.sh --quick --pollute   # JDK 25 is found automatically
 ```
 
@@ -820,7 +823,7 @@ mvn -q test                    # 79 tests: ExpiryTest 26, DifferentialTest 3, Ev
 
 > **User:** rename it to ObservableConcurrentHashMap and commit
 
-*Renamed the class and file (`git mv`) and every reference in `switchx.research` (main and tests), the benchmark harness (`Maps`, `IterationBenchmark`, including the implementation sanity check), `bench.sh`, the pom comment and the design doc. References to the JDK class were left alone. Clean build: 79 tests pass; a short `ReadBenchmark.getHit` run confirms the benchmark harness accepts the renamed class. Sections above keep the old name where they describe history.*
+*Renamed the class and file (`git mv`) and every reference in `switchx.research` (main and tests), the benchmark harness (`Maps`, `IterationBenchmark`, including the implementation sanity check), `bench.sh`, the pom comment and the design doc. References to the JDK class were left alone. Clean build: 79 tests pass; a short `ReadBenchmark.getHit` run confirms the benchmark harness accepts the renamed class. Sections above keep the old name where they describe history. Committed `04cceda`.*
 
 ---
 
@@ -836,7 +839,15 @@ mvn -q test                    # 79 tests: ExpiryTest 26, DifferentialTest 3, Ev
 
 > **User:** do 1 to 5 and 7, then commit
 
-*Added public `ObservableMap` (implemented by the map, extended by `Cache`; `MapEvent.getSource()`, `entriesCleared`, `cacheDestroyed` now use it); `close()` flushes once; `claimAndDrain` helper; `EventDispatcher.deliver(op)`; `ListenerSupport` mode bits helper; shared test `ManualTicker` and `Recorder`; new test `listenersSeeTheCacheThroughObservableMap`. Design §10.5. 80 tests pass, 3 runs. Committed.*
+*Added public `ObservableMap` (implemented by the map, extended by `Cache`; `MapEvent.getSource()`, `entriesCleared`, `cacheDestroyed` now use it); `close()` flushes once; `claimAndDrain` helper; `EventDispatcher.deliver(op)`; `ListenerSupport` mode bits helper; shared test `ManualTicker` and `Recorder`; new test `listenersSeeTheCacheThroughObservableMap`. Design §10.5. 80 tests pass, 3 runs. Committed `cefd9d6`.*
+
+---
+
+## 34. Transcript updated
+
+> **User:** update session transcript
+
+*Updated this file: header (sessions §22–34, the rename, the three newer commits), §30 (80 tests), commit hashes in §31 and §33, this section, and the appendix. Committed afterwards.*
 
 ---
 
@@ -848,4 +859,4 @@ mvn -q test                    # 79 tests: ExpiryTest 26, DifferentialTest 3, Ev
 - Not done in phase 2: per-cache `keyType`/`valueType` checks; `ExpiryScheduler`/pacer for standalone maps (§5.4).
 - Benchmarks not yet run: cached tick vs `System.nanoTime()` on reads of TTL entries (design benchmark 2); B vs D listener crossover (§7.5, estimated ~1 µs).
 - Older optional items: `./bench.sh -f 5 --pollute ReadBenchmark.getMiss` to settle the +12 % `getMiss` difference; making `--pollute` the default in `CompareRunner`.
-- This file and the `bench.sh` fix are committed on `expiry-events` (`24878a0`); the rename is committed after it.
+- Everything through §34 is committed.
