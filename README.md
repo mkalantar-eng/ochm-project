@@ -10,6 +10,7 @@ and event threads.
 | [`ochm`](ochm) | The library (package `org.ochm`) and its unit tests. No runtime dependencies. |
 | [`ochm-samples`](ochm-samples) | Real-world usage samples (`org.ochm.samples`), each with a test and a live demo (`ochm-samples/run.sh`). |
 | [`ochm-tests-jmh`](ochm-tests-jmh) | JMH benchmarks and runners (`org.ochm.bench`): ochm against the JDK map, Caffeine 3.3.1 and Coherence CE 26.1, expiry churn, memory per entry (`ochm-tests-jmh/bench.sh`). |
+| [`ochm-tests-stress`](ochm-tests-stress) | Randomized multi-threaded stress tests: per-thread models, event shadows for every delivery mode, `clear()` races, expiry-index and intake bounds under full-speed churn. 6 s per test in a normal build; `-Dstress.seconds=600` for a long run. |
 | [`docs`](docs) | Design document (`docs/expiry-design.md`; §14 is a plain-language summary) and benchmark results (`docs/bench-results/`). |
 
 ## Build
@@ -17,7 +18,8 @@ and event threads.
 Needs **JDK 25** (ochm uses `java.base` internals; the build adds the required `--add-exports`).
 
 ```bash
-mvn test                      # all modules: library and samples' tests (compiles the benchmarks)
+mvn test                      # all modules: library, samples and short stress tests (compiles the benchmarks)
+mvn -pl ochm-tests-stress -am test -Dstress.seconds=600   # long stress run (about 40 min)
 ochm-samples/run.sh           # the sample demos
 ochm-tests-jmh/bench.sh --quick   # a quick benchmark pass (see the script header for modes)
 ```

@@ -1,0 +1,9 @@
+variant                    Mops/s    live mean     live max  max/ideal   idle start     idle end
+ocm:default                  1.00      1157443      1275904       1.28      1210754      1210754
+ocmCache:default             1.00      1178104      1306624       1.31      1212416            0
+caffeine:default             1.00      1002505      1076498       1.08       999424       999424
+coherence:default            0.96      1070059      1537860       1.60      1244837      1244837
+ocm:perEntry                 1.00      1648574      1771560       1.19      1659863      1659863
+ocmCache:perEntry            1.00      1669653      1793762       1.20      1700168            0
+caffeine:perEntry            0.97      1759893      3209211       2.22        46923        46923
+coherence:perEntry           0.97      1550914      2141461       1.48      1562664      1562664

@@ -17,6 +17,7 @@
     <module>ochm</module>
     <module>ochm-samples</module>
     <module>ochm-tests-jmh</module>
+    <module>ochm-tests-stress</module>
   </modules>
 
   <properties>

@@ -1090,8 +1090,37 @@ Committed.
 
 ---
 
+## 45. Physical-machine long run; randomized stress tests; two unbounded-growth fixes
+
+*"do a then b. i will decide for c later. now you run on physical machine with JAVA_HOME at /opt/java/jdk-25.0.5.0.3"* (a = complete benchmark run on the current code, b = long randomized stress test, c = `TimedNode`, not started)
+
+**(a) Long run** (i7-3770, 4 cores / 8 hardware threads, 09:59–12:30, no errors; `docs/bench-results/2026-11-28-physical-long-run/`, design §10.12):
+- Caffeine and Coherence had to be downloaded once on this machine.
+- Same picture as the VM. `putIfAbsent` hits +84 % against the JDK map; 1 K iteration level; 1 M iteration −9 to −13 % (larger nodes, which is what `TimedNode` would fix); single-thread `containsKey`/`getHit` −3 to −12 %.
+- Factory-cache TTL reads 4.1× the plain map, 4.7–7.2× Caffeine; unthrottled churn 2–3× Caffeine; footprint identical.
+
+**(b) New module `ochm-tests-stress`** (`StressTest`, `EventShadow`; in package `org.ochm` to read `indexStats()`):
+- Two model-checked tests (timekeeper off / thread): owner threads check 13 random operations against a per-thread model with expiry windows. Shared writers run alongside. Listener shadows in every ordered delivery mode must equal the map at the end.
+- A `clear()` race test.
+- An index-bound test under full-speed put+remove with a 1 h TTL.
+- **First run:** the model and event tests passed. The index test failed: index 21.8 M for 10 k live entries.
+- **Traced:** a single sweep never finished and the index reached 76 M. Then the writers died of OutOfMemoryError, which the test had not reported.
+  - Cause: same-TTL nodes all go to the head of one slot. A sweep step there resumes near the head, and more than 1024 nodes arrive per drain.
+  - **Fix 1, compaction credit:** 2 extra visits per intake node, exempt from the time budget (design §5.7).
+- **With fix 1 the index stayed at 10 k,** but the intake (one drainer against 7 writers) ran out of heap within 2 s.
+  - **Fix 2, back-pressure:** each stripe has an approximate `pending` count. Above 16 384, the writer drains itself, or waits at most 1 ms for another drainer. This runs outside the bin lock (design §5.8).
+- **Test hardened:** writer exceptions now fail it; fixed bounds for the index (113 K) and the intake (4 M); `-Dstress.trace=true` prints samples.
+- **Mutation checks:** without the credit, index 2 M at 0.5 s. Without back-pressure, intake 6.7 M at 1 s.
+- **Long stress run, 600 s per test:** about 20 billion operations, all passing. Index peak 10 002; intake peak 124 K.
+- **Rerun of the write benchmarks:** standalone `Ttl.putRemove` per-entry 5.08 → 7.08 ops/µs; others unchanged; churn within noise.
+- 86 unit, 19 sample and 4 stress tests pass. Root README lists the new module.
+
+---
+
 ## Appendix: open items at the end of the session
 
+- Not yet committed: §45 (stress module, compaction credit, intake back-pressure, physical long run).
+- Decision pending from the user: `TimedNode` (c).
 - Everything through §42 is committed:
   - steps 1–2 (§37);
   - four-implementation standard suite, legends, long run, index compaction, plain-language summary (§38–39);

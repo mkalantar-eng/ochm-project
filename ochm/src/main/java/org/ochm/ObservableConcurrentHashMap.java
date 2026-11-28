@@ -3491,6 +3491,10 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /** Minimum index garbage (nodes) before a compaction sweep starts. */
     static final int COMPACT_SLACK = 4096;
+    /** Intake nodes per stripe above which a writer drains or waits (design §5.8). */
+    static final int INTAKE_BACKLOG = 1 << 14;
+    /** Longest a writer waits for another thread's drain under back-pressure. */
+    static final long INTAKE_WAIT_NANOS = 1_000_000L;
 
     static final int DRAIN_IDLE = 0, DRAIN_REQUIRED = 1, DRAIN_PROCESSING = 2;
 
@@ -3816,8 +3820,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             fireAfter(op);
         ExpiryWheel<K,V> w;
         if (op.nowTick != 0 && (w = wheel) != null) {
-            if (written != null)
-                file(written);
+            if (written != null && file(written) > INTAKE_BACKLOG)
+                awaitIntake(w, op.nowTick);
             if (expiredFound != 0)
                 w.expired.add(expiredFound);
             maybeDrain(w, op.nowTick);
@@ -3844,12 +3848,44 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * Indexes n if it has a deadline and is not indexed yet. Call after
      * n is published in the table and its deadline written. Racing
      * callers are resolved by the CAS: n is filed at most once.
+     *
+     * @return the approximate number of nodes now waiting on the
+     * caller's intake stripe, or 0 if n was not pushed
      */
-    final void file(Node<K,V> n) {
+    final int file(Node<K,V> n) {
         ExpiryWheel<K,V> w;
         if (n.deadline != 0 && n.nextExpiry == null && (w = wheel) != null &&
             U.compareAndSetReference(n, NEXTEXPIRY, null, EXPIRY_END))
-            w.push(n);
+            return w.push(n);
+        return 0;
+    }
+
+    /**
+     * Back-pressure (design §5.8): the caller's intake stripe holds more
+     * than INTAKE_BACKLOG nodes, so writers are outpacing the single
+     * drainer and the intake would grow without bound. Runs a drain
+     * (which empties every stripe) or, if another thread is draining,
+     * yields until it finishes. Called outside any bin lock; the wait is
+     * capped at INTAKE_WAIT_NANOS so that a drainer blocked on a lock the
+     * caller holds (a listener writing under an outer bin lock) cannot
+     * deadlock with it, and a drainer's own nested write never waits.
+     */
+    private void awaitIntake(ExpiryWheel<K,V> w, int nowTick) {
+        if (w.drainer == Thread.currentThread())
+            return;
+        long start = 0L;
+        for (;;) {
+            int s = w.drainStatus;
+            if (s != DRAIN_PROCESSING) {
+                if (claimAndDrain(w, s, nowTick) >= 0)
+                    return;
+            }
+            else if (start == 0L)
+                start = System.nanoTime();
+            else if (System.nanoTime() - start > INTAKE_WAIT_NANOS)
+                return;
+            Thread.yield();
+        }
     }
 
     /**
@@ -3988,6 +4024,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 continue;
             @SuppressWarnings("unchecked")
             Node<K,V> n = (Node<K,V>)U.getAndSetReference(h, INTAKEHEAD, null);
+            h.pending = 0;                     // racing pushes may be undercounted once
             while (n != null && n != END) {
                 Node<K,V> next = n.nextExpiry;
                 int d = n.deadline;
@@ -4006,6 +4043,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                     slots[i] = n;
                     ++w.indexed;
                 }
+                w.compactCredit += 2;          // compaction must outpace the inflow
                 n = next;
             }
         }
@@ -4155,11 +4193,22 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * those by key). A sweep costs O(index + slots) and starts only after
      * at least that much garbage, so it is O(1) amortized per removal.
      *
+     * A step may visit nodeBudget nodes plus a credit of two per node the
+     * intake moved since the last step, and the credit is exempt from the
+     * time budget. Without it a sweep can stall: new nodes with the same
+     * TTL all go to the head of one slot, a step inside that slot resumes
+     * near the head, and with more than nodeBudget arrivals per drain it
+     * never reaches the slot's end while the index grows without bound
+     * (the stress test found 76 M nodes for 10 k entries). The credit
+     * costs the same order as the intake transfer, which is unbudgeted.
+     *
      * @return true if no sweep is left in progress
      */
     private boolean compact(ExpiryWheel<K,V> w, int nodeBudget,
                             long timeBudget, long start) {
         final Node<K,V>[] slots = w.slots;
+        final long credit = w.compactCredit;
+        w.compactCredit = 0L;                  // spent by this step (or not needed)
         int i = w.compactSlot;
         if (i < 0) {
             long live = Math.max(sumCount(), 0L);
@@ -4170,7 +4219,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             ++w.compactions;
         }
         final Node<K,V> END = expiryEnd();
-        int visited = 0;
+        final long limit = nodeBudget + credit;
+        long visited = 0L;
         for (; i < slots.length; ++i) {
             Node<K,V> pred = null, r = slots[i];
             int pos = 0;                       // kept nodes before r
@@ -4181,8 +4231,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             w.compactSkip = 0;
             ++visited;                         // the slot itself
             while (r != null && r != END) {
-                if (visited >= nodeBudget ||
-                    (timeBudget > 0L && (visited & 15) == 15 &&
+                if (visited >= limit ||
+                    (timeBudget > 0L && visited > credit && (visited & 15) == 15 &&
                      ticker.read() - start > timeBudget)) {
                     if (slots[i] == END)
                         slots[i] = null;
@@ -4689,14 +4739,20 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         return (r == null) ? 0L : r.sum();
     }
 
-    /** For tests: {indexed nodes, compaction sweeps started}, read under the drain. */
+    /**
+     * For tests: {indexed nodes, compaction sweeps started, approximate
+     * intake backlog (all stripes)}, read under the drain.
+     */
     final long[] indexStats() {
         ExpiryWheel<K,V> w;
         if ((w = wheel) == null)
-            return new long[2];
+            return new long[3];
         int prev = acquireDrain(w);
         try {
-            return new long[] { w.indexed, w.compactions };
+            long pending = 0L;
+            for (IntakeHead h : w.intake)
+                pending += h.pending;
+            return new long[] { w.indexed, w.compactions, pending };
         } finally {
             if (prev >= 0)
                 w.drainStatus = prev;
@@ -4721,6 +4777,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     abstract static class IntakeHeadValue extends IntakeHeadPadding {
         volatile Node<?,?> head;    // Treiber stack through Node.nextExpiry
+        int pending;                // approximate: pushes since the last transfer (racy, plain)
     }
 
     static final class IntakeHead extends IntakeHeadValue {
@@ -4760,6 +4817,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         int compactSkip;                    // kept nodes at that slot's head
         long compactions;                   // sweeps started
         long compacted;                     // nodes unlinked by sweeps
+        long compactCredit;                 // extra visits owed to the sweep: 2 per intake node
 
         @SuppressWarnings("unchecked")
         ExpiryWheel(int nowTick, int slotCount) {
@@ -4775,8 +4833,11 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             this.lastDrainedTick = nowTick;
         }
 
-        /** Pushes a node claimed by file() onto this thread's stripe. */
-        void push(Node<K,V> n) {
+        /**
+         * Pushes a node claimed by file() onto this thread's stripe.
+         * Returns the stripe's approximate backlog.
+         */
+        int push(Node<K,V> n) {
             int probe;
             if ((probe = getProbe()) == 0) {
                 ThreadLocalRandom.current();     // force initialization
@@ -4787,7 +4848,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 Node<?,?> top = h.head;
                 n.nextExpiry = (top == null) ? expiryEnd() : castNode(top);
                 if (U.compareAndSetReference(h, INTAKEHEAD, top, n))
-                    return;
+                    return ++h.pending;
                 h = intake[(probe = advanceProbe(probe)) & intakeMask];
             }
         }

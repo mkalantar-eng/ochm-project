@@ -432,6 +432,19 @@ Removing an entry does not unlink its node from the wheel. The slot lists are si
 - `compactionKeepsLiveEntriesAndTheirStandInsAfterResize`: uses scrambled keys so resizes really copy nodes. Every live entry must still expire after sweeps.
 - Both tests fail with compaction disabled. The second also fails when stand-ins are dropped (4 282 of 5 000 expire).
 
+**Compaction credit (added 2026-11-28, after the stress test, §10.12).** With all 8 hardware threads doing put+remove at full speed (about 10 M/s), one sweep never finished and the index grew to 76 M nodes for 10 k entries. Entries with the same TTL all go to the head of one slot. A sweep step inside that slot resumes near the head, and with more than `nodeBudget` arrivals per drain it never reaches the end of the slot. The fix: every node the intake moves into the wheel adds 2 to `compactCredit`, and the next compaction step may visit that many nodes beyond `nodeBudget`, ignoring the time budget for them. Compaction then always does at least twice the inflow, so a sweep finishes. The extra work is of the same order as the intake transfer, which was never budgeted; the amortized cost per removal is unchanged.
+
+### 5.8 Intake back-pressure (added 2026-11-28)
+
+The intake is a set of lock-free stacks (one per stripe, up to 64) that writers push onto and the single drainer empties. If writers push faster than one drainer can file nodes, the intake grows without bound; the stress test reached an OutOfMemoryError within 2 s with 7 writers and one drainer. Caffeine bounds its write buffer and makes a writer do the maintenance when the buffer is full. We do the same:
+
+- Each stripe keeps an approximate count, `pending`: a writer increments it after its push (plain, racy), and the transfer resets it. Lost updates only delay the trigger.
+- When a write leaves its stripe above `INTAKE_BACKLOG` (16 384), the writer runs a drain itself, which empties every stripe. If another thread is draining, it yields until that drain ends.
+- This happens in `afterWrite`, outside the bin lock. The wait is capped at 1 ms, so a drainer that needs a lock the writer holds (a listener writing under an outer bin lock) cannot deadlock with it. A drainer's own nested writes never wait.
+- Normal workloads never reach the limit: a drain runs at least once per tick (268 ms), and 16 K pushes per stripe in that time means more than 60 K timed writes per second on a single stripe. Under the stress test the writers are throttled to what the drainer can file (about 10 M put+remove/s on 8 hardware threads), and the intake stays at about 115 K nodes.
+
+**Test:** `removeChurnWithLongTtlKeepsTheIndexBounded` (module `ochm-tests-stress`) samples the index and the intake every 500 ms during full-speed put+remove churn with a 1 h TTL. Without the credit, the index reaches 2 M within 0.5 s (bound 113 K). Without back-pressure, the intake reaches 6.7 M within 1 s (bound 4 M).
+
 ---
 
 ## 6. API
@@ -1025,6 +1038,37 @@ Ours now beats Caffeine on `computeIfAbsent` hits and is within 4–14 % of it o
 - `absentOnlyFastPathsWithoutTtlsSeeEveryNodeOfTheBin`.
 - The first test fails if the pre-check ignores expiry. 86 tests.
 
+### 10.12 Physical-machine long run and randomized stress tests (2026-11-28)
+
+**Long run** on an i7-3770 (4 cores / 8 hardware threads), same stages as §10.8, 8 benchmark threads. Results and tables: `docs/bench-results/2026-11-28-physical-long-run/`. The picture is the same as on the VM:
+- the plain map is within error of the JDK map on mixed workloads;
+- `putIfAbsent` hits are +84 % (§10.11);
+- iteration over 1 K entries is level with the JDK map (§10.10);
+- full iteration over 1 M entries is 9–13 % slower (larger nodes);
+- single-thread `containsKey`/`getHit` are 3–12 % slower (the expiry check);
+- factory-cache reads with a TTL are 4.1× faster than the plain map and 4.7–7.2× faster than Caffeine;
+- unthrottled expiry churn is 2–3× Caffeine's rate.
+
+**Stress tests** (new module `ochm-tests-stress`, package `org.ochm`, `-Dstress.seconds`, default 6):
+- `modelCheckedWithoutTimekeeper` / `modelCheckedWithTimekeeper`. About 3/4 of the threads each own a key range and check every result of 13 random operations against a model:
+  - the operations are get, put, put with TTL, putIfAbsent, remove, two replaces, compute (also deleting), computeIfAbsent, merge and setTtl, with random TTLs from 50 ms to 1.5 s or none;
+  - an entry is accepted as either present or expired only inside its expiry window plus two ticks (plus a lag when the timekeeper runs);
+  - the other threads write a small shared key range without checks;
+  - listeners in SYNC_UNDER_LOCK and ASYNC modes replay their events into shadow maps, which must equal the map at the end;
+  - all three listeners must see the same number of events, and the under-lock listener's expired count must equal the map's.
+- `clearRacingWritersKeepsEventsConsistent`: `clear()` with per-entry events every 2 ms against writers; the shadows must equal the map.
+- `removeChurnWithLongTtlKeepsTheIndexBounded`: full-speed put+remove from every thread with a 1 h TTL. The index and the intake are sampled every 500 ms and must stay within a constant of the live count. Any exception in a writer fails the test.
+
+**Defects found** (only the last test; the model and event checks found none):
+1. A compaction sweep could not finish under a high removal rate; the index grew to 76 M nodes for 10 k entries. Fixed by the compaction credit (§5.7).
+2. The intake had no limit; with 7 writers and one drainer it caused an OutOfMemoryError within 2 s. Fixed by back-pressure (§5.8).
+
+Each fix, undone on its own, fails the test within 1 s.
+
+**Long stress run** (600 s per test, 2 440 s in total): about 4.1 billion model-checked operations in each model test (98 rounds), 5.75 billion operations with 169 k clears, and 6.0 billion put+remove with an index peak of 10 002 (live 10 000) and an intake peak of 124 K. All passed.
+
+**Cost of the fixes** (rerun, ops/µs, higher is better): `Ttl.putRemove` per-entry 5.08 → 7.08 for the standalone map (sweeps now finish), other write rows unchanged within error, churn within run-to-run noise. 86 unit tests, 19 sample tests, 4 stress tests.
+
 ## 11. `CacheFactory`: several independent caches in one application
 
 Modelled on Coherence's `CacheFactory.getCache(name)` and its cache-config name mapping. The factory is an **object, not only a static singleton**, so tests and separate subsystems can each have their own.
@@ -1222,6 +1266,10 @@ So the rule for every decision was: **if a feature would make reads lock, make w
 - ~~`putIfAbsent`/`computeIfAbsent` on an existing key~~: done (§10.11). Hits now run at about `get` speed: +83 % and +21 % against the JDK map, level with or ahead of Caffeine.
 - **Bulk iteration:** `reduceValuesSequential` on small maps is 8 % slower than the JDK map (was 28 %, §10.10). Full iteration over large maps is 5–13 % slower, because our nodes are 8 bytes larger.
 - **Standalone maps** read the system clock on each timed read, so they are only as fast as Caffeine there.
+
+**Confirmed on a physical machine (8 hardware threads, §10.12):** the same picture, with `putIfAbsent` hits at +84 % against the JDK map. A randomized stress test checked about 20 billion operations against models and event shadows. It found two ways memory could grow without limit when every thread removes entries at full speed, both now fixed:
+- the cleanup of removed entries could fall behind; it now always does at least twice the incoming work;
+- writers could outrun the single maintenance thread; a writer now does the maintenance itself when its queue is full, as Caffeine does.
 
 ### 14.4 What was deliberately left out
 

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>org.ochm</groupId>
+    <artifactId>ochm-project</artifactId>
+    <version>1.0-SNAPSHOT</version>
+  </parent>
+
+  <!--
+    Long-running randomized stress tests: many threads, real clock, expiry, resizes and
+    listeners in every delivery mode, checked against per-thread models and event shadows.
+    Not unit tests. A normal build runs them briefly (stress.seconds, default 6 s per test);
+    a long run:
+      mvn -pl ochm-tests-stress -am test -Dstress.seconds=600
+    The tests are in package org.ochm (split across jars on the classpath) so they can read
+    package-private diagnostics such as the expiry index size.
+  -->
+  <artifactId>ochm-tests-stress</artifactId>
+  <name>ochm-tests-stress</name>
+
+  <properties>
+    <stress.seconds>6</stress.seconds>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.ochm</groupId>
+      <artifactId>ochm</artifactId>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <argLine>${jdk.internal.exports} -Xmx4g</argLine>
+          <systemPropertyVariables>
+            <stress.seconds>${stress.seconds}</stress.seconds>
+          </systemPropertyVariables>
+          <!-- report per test, and never let a hung run block the build forever -->
+          <forkedProcessExitTimeoutInSeconds>60</forkedProcessExitTimeoutInSeconds>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

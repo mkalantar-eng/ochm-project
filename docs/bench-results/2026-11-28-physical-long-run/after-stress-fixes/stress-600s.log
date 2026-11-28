@@ -1,0 +1,7 @@
+removeChurn: 6,021,377,024 put+remove, index peak 10,002 (bound 112,768), intake peak 124,089 (bound 4,194,304)
+clearRacingWriters: 5,753,741,715 ops, 169,149 clears
+modelChecked(OFF): 98 rounds, 4,125,435,057 checked ops
+modelChecked(THREAD): 98 rounds, 4,156,153,338 checked ops
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2440 s -- in org.ochm.StressTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS

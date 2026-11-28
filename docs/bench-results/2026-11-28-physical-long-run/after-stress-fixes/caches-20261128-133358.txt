@@ -1,0 +1,12 @@
+==== Cache comparison  (JVM: 25.0.5.0.3+1-LTS-2, CPUs: 8) ====
+Legend: ops/us, HIGHER is better; ± = 99.9% error; (x) = ratio to ours (ocm, or ocmCache where the row has no ocm): > 1.00 = faster than ours, < 1.00 = slower
+benchmark                        mode        t                    jdk                    ocm               ocmCache               caffeine              coherence
+Ttl.putRemove                    default     1                      -      7.33 ± 0.05 (1.00)      7.37 ± 0.04 (1.01)      3.99 ± 0.11 (0.54)      3.48 ± 0.10 (0.47)
+Ttl.putRemove                    none        1     19.01 ± 0.10 (0.95)     20.07 ± 0.05 (1.00)     20.06 ± 0.05 (1.00)     11.92 ± 0.47 (0.59)      5.17 ± 0.05 (0.26)
+Ttl.putRemove                    perEntry    1                      -      7.08 ± 0.25 (1.00)      7.18 ± 0.03 (1.01)      3.67 ± 0.05 (0.52)      2.67 ± 0.03 (0.38)
+Ttl.putUpdate                    default     1                      -     16.16 ± 0.17 (1.00)     16.11 ± 0.43 (1.00)     14.99 ± 0.08 (0.93)      5.20 ± 0.06 (0.32)
+Ttl.putUpdate                    none        1     30.96 ± 0.10 (0.90)     34.42 ± 0.27 (1.00)     35.22 ± 0.16 (1.02)     27.84 ± 0.88 (0.81)     10.42 ± 0.09 (0.30)
+Ttl.putUpdate                    perEntry    1                      -     16.35 ± 0.14 (1.00)     16.24 ± 0.17 (0.99)      8.01 ± 0.83 (0.49)      2.36 ± 0.02 (0.14)
+Ttl.putUpdate_4t                 default     4                      -     44.55 ± 3.37 (1.00)     44.64 ± 1.29 (1.00)     44.05 ± 0.80 (0.99)      1.91 ± 0.50 (0.04)
+Ttl.putUpdate_4t                 none        4     74.88 ± 1.50 (0.94)     79.71 ± 0.83 (1.00)     79.29 ± 0.66 (0.99)     57.81 ± 7.22 (0.73)      4.71 ± 0.18 (0.06)
+Ttl.putUpdate_4t                 perEntry    4                      -     46.26 ± 1.44 (1.00)     44.98 ± 1.16 (0.97)     27.63 ± 2.67 (0.60)      1.46 ± 0.35 (0.03)
