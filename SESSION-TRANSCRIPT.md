@@ -1114,13 +1114,13 @@ Committed.
 - **Long stress run, 600 s per test:** about 20 billion operations, all passing. Index peak 10 002; intake peak 124 K.
 - **Rerun of the write benchmarks:** standalone `Ttl.putRemove` per-entry 5.08 → 7.08 ops/µs; others unchanged; churn within noise.
 - 86 unit, 19 sample and 4 stress tests pass. Root README lists the new module.
-- Committed as 8879cf3 (*"commit everything"*). The commit includes the deletion of the session log `.claude/97338bb7-….jsonl`, which was already gone from disk. It stays in history through 346e8eb, so pushing that commit would still publish the log. Not pushed; `origin/master` is at 8e46e9f.
+- Committed as 8879cf3 (*"commit everything"*). The commit includes the deletion of the session log `.claude/97338bb7-….jsonl`, which was already gone from disk. It stays in history through 346e8eb, which was pushed together with 8879cf3. `.claude/*.jsonl` is now in `.gitignore`.
 
 ---
 
 ## Appendix: open items at the end of the session
 
-- Everything through §45 is committed (8879cf3); not pushed.
+- Everything through §45 is committed and pushed (8879cf3). The session log is still reachable in history through 346e8eb; removing it needs a history rewrite and a force push.
 - Decision pending from the user: `TimedNode` (c).
 - Through §42:
   - steps 1–2 (§37);
