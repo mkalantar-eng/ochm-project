@@ -1114,13 +1114,13 @@ Committed.
 - **Long stress run, 600 s per test:** about 20 billion operations, all passing. Index peak 10 002; intake peak 124 K.
 - **Rerun of the write benchmarks:** standalone `Ttl.putRemove` per-entry 5.08 → 7.08 ops/µs; others unchanged; churn within noise.
 - 86 unit, 19 sample and 4 stress tests pass. Root README lists the new module.
-- Committed as 8879cf3 (*"commit everything"*). The commit includes the deletion of the session log `.claude/97338bb7-….jsonl`, which was already gone from disk. It stays in history through 346e8eb, which was pushed together with 8879cf3. `.claude/*.jsonl` is now in `.gitignore`.
+- Committed (*"commit everything"*), now a0103a1. The user's earlier commit 346e8eb had added the raw session log `.claude/97338bb7-….jsonl`, and it was pushed. On request (*"remove session log and commit"*), history was rewritten locally: 346e8eb dropped, later commits replayed on 8e46e9f (8879cf3 → a0103a1, 09c9a8a → aa8c6fc, 94e549d → c4af77e), old state kept on the local branch `backup/before-session-log-removal`, and `.claude/*.jsonl` added to `.gitignore`. Not force-pushed: `origin/master` still has the log until the user pushes with `--force-with-lease`.
 
 ---
 
 ## Appendix: open items at the end of the session
 
-- Everything through §45 is committed and pushed (8879cf3). The session log is still reachable in history through 346e8eb; removing it needs a history rewrite and a force push.
+- Everything through §45 is committed. Local `master` is rewritten without the session log; `origin/master` (old 8879cf3) needs a force push.
 - Decision pending from the user: `TimedNode` (c).
 - Through §42:
   - steps 1–2 (§37);
