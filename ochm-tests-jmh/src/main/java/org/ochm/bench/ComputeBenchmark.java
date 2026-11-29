@@ -87,7 +87,7 @@ public class ComputeBenchmark {
     @Benchmark
     public Integer computeIfAbsentMissRemove(Cursor c) {
         // Keys >= size are never pre-filled; each op adds then removes one.
-        Integer k = missKeys[c.next()];
+        var k = missKeys[c.next()];
         map.computeIfAbsent(k, IDENTITY);
         return map.remove(k);
     }

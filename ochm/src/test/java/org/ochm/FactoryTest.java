@@ -21,13 +21,13 @@ import org.junit.jupiter.api.Timeout;
 class FactoryTest {
 
     static final long TICK = 1L << 28;
-    static final Duration NEVER = ObservableConcurrentHashMap.EXPIRY_NEVER;
+    static final Duration NEVER = ExpiringMap.EXPIRY_NEVER;
 
     final ManualTicker ticker = new ManualTicker();
     final List<CacheFactory> opened = new ArrayList<>();
 
     CacheFactory factory(FactoryConfig.TimekeeperMode mode, boolean fallback) {
-        CacheFactory f = CacheFactory.create(FactoryConfig.builder()
+        var f = CacheFactory.create(FactoryConfig.builder()
             .name("test").ticker(ticker).timekeeper(mode).callerFallback(fallback).build());
         opened.add(f);
         return f;
@@ -48,7 +48,7 @@ class FactoryTest {
 
     @Test
     void listenersSeeTheCacheThroughObservableMap() {
-        CacheFactory f = manual();
+        var f = manual();
         Cache<String,Integer> c = f.getCache("obs");
         ObservableMap<String,Integer> asMap = c;            // a Cache is an ObservableMap
         List<ObservableMap<String,Integer>> sources = new ArrayList<>();
@@ -128,7 +128,7 @@ class FactoryTest {
 
     @Test
     void closeDestroysEverythingAndStopsTheTimekeeper() throws Exception {
-        CacheFactory f = CacheFactory.create(FactoryConfig.builder().name("closing").build());
+        var f = CacheFactory.create(FactoryConfig.builder().name("closing").build());
         Cache<String,Integer> c = f.getCache("c", ttl(Duration.ofMinutes(1)));
         c.put("k", 1);                                       // first TTL write starts the thread
         assertTrue(timekeeperAlive("closing-timekeeper"));
@@ -141,12 +141,12 @@ class FactoryTest {
 
     @Test
     void oneTimekeeperThreadForManyCaches() {
-        CacheFactory f = CacheFactory.create(FactoryConfig.builder().name("many").build());
+        var f = CacheFactory.create(FactoryConfig.builder().name("many").build());
         opened.add(f);
         assertFalse(timekeeperAlive("many-timekeeper"));     // lazy: no TTL written yet
-        for (int i = 0; i < 50; i++)
+        for (var i = 0; i < 50; i++)
             f.<String,Integer>getCache("c" + i, ttl(Duration.ofMinutes(1))).put("k", i);
-        long n = Thread.getAllStackTraces().keySet().stream()
+        var n = Thread.getAllStackTraces().keySet().stream()
             .filter(t -> t.getName().equals("many-timekeeper")).count();
         assertEquals(1, n);
     }
@@ -158,10 +158,10 @@ class FactoryTest {
 
     @Test
     void defaultFactoryIsSharedUntilClosed() {
-        CacheFactory d = CacheFactory.getDefault();
+        var d = CacheFactory.getDefault();
         assertSame(d, CacheFactory.getDefault());
         d.close();
-        CacheFactory d2 = CacheFactory.getDefault();
+        var d2 = CacheFactory.getDefault();
         assertNotSame(d, d2);
         assertFalse(d2.isClosed());
     }
@@ -215,7 +215,7 @@ class FactoryTest {
     void callersDoNotDrainWhileTheTimekeeperKeepsUp() {
         var f = manual();
         Cache<String,Integer> c = f.getCache("c", ttl(Duration.ofSeconds(1)));
-        for (int i = 0; i < 100; i++) c.put("k" + i, i);
+        for (var i = 0; i < 100; i++) c.put("k" + i, i);
         ticker.advance(Duration.ofMillis(900));                // tick 4: nothing due yet
         f.runTimekeeper();
         ticker.advance(Duration.ofMillis(400));                // tick 5: due, timekeeper 1 tick behind
@@ -230,7 +230,7 @@ class FactoryTest {
     void callersTakeOverWhenTheTimekeeperFallsBehind() {
         var f = manual();
         Cache<String,Integer> c = f.getCache("c", ttl(Duration.ofSeconds(1)));
-        for (int i = 0; i < 100; i++) c.put("k" + i, i);
+        for (var i = 0; i < 100; i++) c.put("k" + i, i);
         f.runTimekeeper();
         ticker.advance(Duration.ofSeconds(3));                 // timekeeper "stalled" for ~11 ticks
         c.put("other", 1);                                     // fallback: the caller drains
@@ -241,7 +241,7 @@ class FactoryTest {
     void withoutFallbackOnlyTheTimekeeperDrains() {
         var f = factory(FactoryConfig.TimekeeperMode.MANUAL, false);
         Cache<String,Integer> c = f.getCache("c", ttl(Duration.ofSeconds(1)));
-        for (int i = 0; i < 10; i++) c.put("k" + i, i);
+        for (var i = 0; i < 10; i++) c.put("k" + i, i);
         ticker.advance(Duration.ofSeconds(30));
         c.put("other", 1);
         c.size();
@@ -250,15 +250,36 @@ class FactoryTest {
         assertEquals(10, c.expiryStats().expiredCount());
     }
 
+    /**
+     * The timekeeper's work list must hold caches by identity: maps are equal
+     * when their contents are, so two empty caches are equal to each other.
+     */
+    @Test
+    void timekeeperServesEqualCachesSeparately() {
+        var f = factory(FactoryConfig.TimekeeperMode.MANUAL, false);
+        Cache<String,Integer> a = f.getCache("a", ttl(Duration.ofSeconds(1)));
+        Cache<String,Integer> b = f.getCache("b", ttl(Duration.ofSeconds(1)));
+        Cache<String,Integer> c = f.getCache("c", ttl(Duration.ofSeconds(1)));
+        a.put("x", 1);
+        a.remove("x");                                  // a is empty again, and on the list
+        b.put("y", 2);                                  // b's index is created while b is empty, too
+        c.put("z", 3);
+        f.destroyCache("a");                            // a and an emptied b are equal: must not drop b
+        ticker.advance(Duration.ofSeconds(3));
+        f.runTimekeeper();
+        assertEquals(1, b.expiryStats().expiredCount(), "b not drained by the timekeeper");
+        assertEquals(1, c.expiryStats().expiredCount(), "c not drained by the timekeeper");
+    }
+
     @Test
     void timekeeperLoopsUntilBacklogIsGone() {
         var f = manual();
         Cache<String,Integer> c = f.getCache("c", CacheConfig.<String,Integer>builder()
             .defaultTtl(Duration.ofSeconds(1)).drainNodeBudget(100).build());
-        for (int i = 0; i < 1000; i++) c.put("k" + i, i);
+        for (var i = 0; i < 1000; i++) c.put("k" + i, i);
         f.runTimekeeper();
         ticker.advance(Duration.ofSeconds(2));
-        int passes = 0;
+        var passes = 0;
         while (f.runTimekeeper()) passes++;
         assertTrue(passes >= 9, "budget of 100 per pass: " + passes);
         assertEquals(1000, c.expiryStats().expiredCount());
@@ -293,11 +314,11 @@ class FactoryTest {
     @Test
     @Timeout(10)
     void idleCacheGetsTimelyExpiryEventsFromTheThread() throws Exception {
-        CacheFactory f = CacheFactory.create(FactoryConfig.builder().name("live").build());
+        var f = CacheFactory.create(FactoryConfig.builder().name("live").build());
         opened.add(f);
         Cache<String,Integer> c = f.getCache("c", ttl(Duration.ofMillis(300)));
-        CountDownLatch expired = new CountDownLatch(1);
-        AtomicReference<String> thread = new AtomicReference<>();
+        var expired = new CountDownLatch(1);
+        var thread = new AtomicReference<String>();
         c.addMapListener(new MapListener<>() {
             public void entryDeleted(MapEvent<String,Integer> e) {
                 if (e.isExpired()) {
@@ -306,11 +327,11 @@ class FactoryTest {
                 }
             }
         });
-        long start = System.nanoTime();
+        var start = System.nanoTime();
         c.put("k", 1);
         // no further calls on the cache: only the timekeeper can remove it
         assertTrue(expired.await(5, TimeUnit.SECONDS));
-        long ms = (System.nanoTime() - start) / 1_000_000;
+        var ms = (System.nanoTime() - start) / 1_000_000;
         assertTrue(ms >= 300, "never early: " + ms);
         assertTrue(ms < 300 + 2 * 268 + 500, "about one tick late at most: " + ms);
         assertEquals("live-timekeeper", thread.get());
@@ -320,13 +341,13 @@ class FactoryTest {
     @Test
     @Timeout(30)
     void timekeeperThreadRacingWritersKeepsEventsExact() throws Exception {
-        CacheFactory f = CacheFactory.create(FactoryConfig.builder().name("race").build());
+        var f = CacheFactory.create(FactoryConfig.builder().name("race").build());
         opened.add(f);
         Cache<Integer,Integer> c = f.getCache("c",
             CacheConfig.<Integer,Integer>builder().defaultTtl(Duration.ofMillis(400)).build());
         java.util.Map<Integer,Integer> model = new java.util.concurrent.ConcurrentHashMap<>();
         List<String> violations = Collections.synchronizedList(new ArrayList<>());
-        java.util.concurrent.atomic.AtomicInteger byTimekeeper = new java.util.concurrent.atomic.AtomicInteger();
+        var byTimekeeper = new java.util.concurrent.atomic.AtomicInteger();
         c.addMapListener(new MapListener<>() {
             public void entryInserted(MapEvent<Integer,Integer> e) {
                 if (model.putIfAbsent(e.getKey(), e.getNewValue()) != null) violations.add("ins " + e);
@@ -342,13 +363,13 @@ class FactoryTest {
         }, false, Delivery.SYNC_UNDER_LOCK);
 
         int threads = 4, keys = 500;
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        var end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
         List<Thread> ts = new ArrayList<>();
         List<Throwable> errors = Collections.synchronizedList(new ArrayList<>());
-        for (int t = 0; t < threads; t++) {
-            Thread th = new Thread(() -> {
+        for (var t = 0; t < threads; t++) {
+            var th = new Thread(() -> {
                 try {
-                    java.util.concurrent.ThreadLocalRandom r = java.util.concurrent.ThreadLocalRandom.current();
+                    var r = java.util.concurrent.ThreadLocalRandom.current();
                     while (System.nanoTime() < end) {
                         int k = r.nextInt(keys), v = r.nextInt(100);
                         switch (r.nextInt(6)) {
@@ -367,10 +388,10 @@ class FactoryTest {
             ts.add(th);
             th.start();
         }
-        for (Thread th : ts) th.join();
+        for (var th : ts) th.join();
         assertEquals(List.of(), errors);
         // with no further calls, the timekeeper alone must expire everything left
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (c.mappingCount() > 0 && System.nanoTime() < deadline)
             Thread.sleep(50);
         assertEquals(0, c.mappingCount());

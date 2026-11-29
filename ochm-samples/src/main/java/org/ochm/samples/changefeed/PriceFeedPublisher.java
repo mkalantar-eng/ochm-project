@@ -12,7 +12,7 @@ import org.ochm.CacheFactory;
 import org.ochm.Delivery;
 import org.ochm.MapEvent;
 import org.ochm.MapListener;
-import org.ochm.ObservableConcurrentHashMap;
+import org.ochm.ExpiringMap;
 
 /**
  * Live price board that streams every change to downstream subscribers (a
@@ -86,10 +86,10 @@ public final class PriceFeedPublisher {
      * @return the number of symbols republished
      */
     public int resync() {
-        int n = 0;
-        for (String symbol : dirty) {
+        var n = 0;
+        for (var symbol : dirty) {
             dirty.remove(symbol);
-            BigDecimal p = prices.get(symbol);
+            var p = prices.get(symbol);
             if (p == null) {
                 sink.delisted(symbol);                 // gone: nothing left to order against
             } else {
@@ -98,7 +98,7 @@ public final class PriceFeedPublisher {
                 // overtaken by) a newer change. If it is rejected again, the symbol is
                 // simply marked dirty again. If replace fails, a newer quote arrived
                 // and publishes itself.
-                prices.replace(symbol, p, p, ObservableConcurrentHashMap.KEEP_TTL);
+                prices.replace(symbol, p, p, ExpiringMap.KEEP_TTL);
             }
             n++;
         }

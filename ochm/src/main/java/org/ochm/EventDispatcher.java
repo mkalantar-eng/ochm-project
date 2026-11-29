@@ -89,9 +89,9 @@ final class EventDispatcher {
 
         /** Single-consumer poll; null if empty. */
         Object poll() {
-            long c = consumerIndex;
-            int i = (int) c & mask;
-            Object item = SLOT.getAcquire(buffer, i);
+            var c = consumerIndex;
+            var i = (int) c & mask;
+            var item = SLOT.getAcquire(buffer, i);
             if (item == null) {
                 if (c == producerIndex)
                     return null;
@@ -111,7 +111,7 @@ final class EventDispatcher {
         private static final VarHandle PRODUCER, CONSUMER, SLOT, PARKED_, DELIVERED_;
         static {
             try {
-                MethodHandles.Lookup l = MethodHandles.lookup();
+                var l = MethodHandles.lookup();
                 PRODUCER = l.findVarHandle(LaneProducer.class, "producerIndex", long.class);
                 CONSUMER = l.findVarHandle(LaneConsumer.class, "consumerIndex", long.class);
                 SLOT = MethodHandles.arrayElementVarHandle(Object[].class);
@@ -136,10 +136,10 @@ final class EventDispatcher {
             throw new IllegalArgumentException("threads < 1");
         if (capacity < 1 || capacity > (1 << 30))
             throw new IllegalArgumentException("capacity out of range: " + capacity);
-        int cap = capacity <= 2 ? 2 : Integer.highestOneBit(capacity - 1) << 1;   // power of two >= capacity
+        var cap = capacity <= 2 ? 2 : Integer.highestOneBit(capacity - 1) << 1;   // power of two >= capacity
         this.name = name;
         this.lanes = new Lane[threads];
-        for (int i = 0; i < threads; i++)
+        for (var i = 0; i < threads; i++)
             lanes[i] = new Lane(cap);
     }
 
@@ -157,9 +157,9 @@ final class EventDispatcher {
                 return false;
             if (!started) {
                 started = true;
-                for (int i = 0; i < lanes.length; i++) {
-                    Lane lane = lanes[i];
-                    Thread t = new Thread(() -> run(lane), name + "-events-" + i);
+                for (var i = 0; i < lanes.length; i++) {
+                    var lane = lanes[i];
+                    var t = new Thread(() -> run(lane), name + "-events-" + i);
                     t.setDaemon(true);
                     lane.thread = t;
                     t.start();
@@ -171,7 +171,7 @@ final class EventDispatcher {
 
     /** Lane for a key of a cache: per-cache, per-key routing (design §7.5). */
     int laneFor(int cacheSeed, Object key) {
-        int h = (key.hashCode() ^ cacheSeed) * 0x9E3779B9;
+        var h = (key.hashCode() ^ cacheSeed) * 0x9E3779B9;
         h ^= h >>> 16;
         return (int) (((h & 0xFFFFFFFFL) * lanes.length) >>> 32);
     }
@@ -186,7 +186,7 @@ final class EventDispatcher {
 
     /** Wakes the lane's thread if it parked; cheap when it is busy. */
     void wake(int lane) {
-        Lane l = lanes[lane];
+        var l = lanes[lane];
         // only the waker that clears the flag unparks: one unpark per park
         if (l.parked && PARKED.compareAndSet(l, true, false)) {
             LockSupport.unpark(l.thread);
@@ -195,8 +195,8 @@ final class EventDispatcher {
 
     /** True if the calling thread is one of this dispatcher's threads. */
     boolean isDispatcherThread() {
-        Thread me = Thread.currentThread();
-        for (Lane l : lanes)
+        var me = Thread.currentThread();
+        for (var l : lanes)
             if (l.thread == me)
                 return true;
         return false;
@@ -212,12 +212,12 @@ final class EventDispatcher {
     boolean flush(long timeoutNanos) {
         if (isDispatcherThread())
             return true;
-        long[] targets = new long[lanes.length];
-        for (int i = 0; i < lanes.length; i++)
+        var targets = new long[lanes.length];
+        for (var i = 0; i < lanes.length; i++)
             targets[i] = lanes[i].producerIndex;
-        long deadline = System.nanoTime() + timeoutNanos;
-        for (int i = 0; i < lanes.length; i++) {
-            Lane l = lanes[i];
+        var deadline = System.nanoTime() + timeoutNanos;
+        for (var i = 0; i < lanes.length; i++) {
+            var l = lanes[i];
             while (l.deliveredIndex < targets[i]) {
                 if (l.thread == null || System.nanoTime() - deadline >= 0)
                     return false;
@@ -234,9 +234,9 @@ final class EventDispatcher {
                 return;
             stopping = true;
         }
-        long deadline = System.nanoTime() + timeoutNanos;
-        for (Lane l : lanes) {
-            Thread t = l.thread;
+        var deadline = System.nanoTime() + timeoutNanos;
+        for (var l : lanes) {
+            var t = l.thread;
             if (t == null)
                 continue;
             LockSupport.unpark(t);
@@ -258,7 +258,7 @@ final class EventDispatcher {
      */
     private static void deliver(ObservableConcurrentHashMap.WriteOp op) {
         MapEvent<?,?> e1 = op.e1, e2 = op.e2;
-        ObservableConcurrentHashMap<?,?> map = (e1 != null ? e1 : e2).map();
+        var map = (e1 != null ? e1 : e2).map();
         if (e1 != null && !map.eventsDiscarded)
             ListenerSupport.deliver(op.regs, Delivery.ASYNC, e1);
         if (e2 != null && !map.eventsDiscarded)
@@ -266,9 +266,9 @@ final class EventDispatcher {
     }
 
     private void run(Lane lane) {
-        int idle = 0;
+        var idle = 0;
         for (;;) {
-            Object item = lane.poll();
+            var item = lane.poll();
             if (item != null) {
                 idle = 0;
                 try {

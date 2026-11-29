@@ -6,6 +6,8 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 import org.junit.jupiter.api.Test;
 
@@ -27,15 +29,15 @@ class DifferentialTest {
     @Test void mixedNeverEntries() { sameResultsAsJdkMap("mixedNever"); }
 
     void sameResultsAsJdkMap(String mode) {
-        ObservableConcurrentHashMap<Key,Integer> fork = switch (mode) {
+        ExpiringMap<Key,Integer> fork = switch (mode) {
             case "plain" -> new ObservableConcurrentHashMap<>();
             default -> new ObservableConcurrentHashMap<>(4, Duration.ofDays(365));
         };
-        java.util.concurrent.ConcurrentHashMap<Key,Integer> jdk = new java.util.concurrent.ConcurrentHashMap<>();
-        Random r = new Random(mode.hashCode());
-        for (int step = 0; step < 300_000; step++) {
-            Key k = new Key(r.nextInt(4000));
-            int v = r.nextInt(5);
+        ConcurrentMap<Key,Integer> jdk = new ConcurrentHashMap<>();
+        var r = new Random(mode.hashCode());
+        for (var step = 0; step < 300_000; step++) {
+            var k = new Key(r.nextInt(4000));
+            var v = r.nextInt(5);
             Object a, b;
             switch (r.nextInt(12)) {
                 case 0 -> { a = fork.put(k, v); b = jdk.put(k, v); }
@@ -54,7 +56,7 @@ class DifferentialTest {
                             b = jdk.merge(k, v, (o, n) -> o + n > 6 ? null : o + n); }
                 case 10 -> {
                     if (mode.equals("mixedNever") && v == 0)
-                        a = fork.put(k, v, ObservableConcurrentHashMap.EXPIRY_NEVER);
+                        a = fork.put(k, v, ExpiringMap.EXPIRY_NEVER);
                     else
                         a = fork.put(k, v);
                     b = jdk.put(k, v);

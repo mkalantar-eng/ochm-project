@@ -29,7 +29,7 @@ class SessionStoreTest {
     void activityKeepsASessionAliveAndIdlenessEndsIt() {
         var s = store.login("alice");
         // a request every 20 minutes for 2 hours: well past the first 30-minute deadline
-        for (int i = 0; i < 6; i++) {
+        for (var i = 0; i < 6; i++) {
             advanceAndSettle(clock, factory, Duration.ofMinutes(20));
             assertTrue(store.touch(s.id()).isPresent(), "request " + i);
         }

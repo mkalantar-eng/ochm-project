@@ -35,9 +35,9 @@ public final class CacheChurnRunner {
     public static void main(String[] args) throws Exception {
         int threads = 4, ttlMs = 1000, warmupS = 5, measureS = 10, idleS = 3;
         long rate = 0;
-        boolean child = false;
+        var child = false;
         List<String> variants = new ArrayList<>();
-        for (int i = 0; i < args.length; i++) {
+        for (var i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--threads" -> threads = Integer.parseInt(args[++i]);
                 case "--ttl-ms" -> ttlMs = Integer.parseInt(args[++i]);
@@ -56,7 +56,7 @@ public final class CacheChurnRunner {
             System.exit(0);
         }
 
-        String header = String.format(Locale.ROOT, "%-20s %12s %12s %12s %10s %12s %12s",
+        var header = String.format(Locale.ROOT, "%-20s %12s %12s %12s %10s %12s %12s",
             "variant", "Mops/s", "live mean", "live max", "max/ideal", "idle start", "idle end");
         System.out.println("==== Expiry churn: " + threads + " writer threads, "
             + (rate == 0 ? "unthrottled" : "paced to " + rate + " inserts/s") + ", TTL " + ttlMs + " ms, "
@@ -69,15 +69,15 @@ public final class CacheChurnRunner {
             + " idle end: 0 = cleaned up with no calls at all, otherwise LOWER is better");
         System.out.println(header);
         List<String> lines = new ArrayList<>();
-        for (String v : variants) {
-            String line = spawn(v, threads, ttlMs, warmupS, measureS, idleS, rate);
+        for (var v : variants) {
+            var line = spawn(v, threads, ttlMs, warmupS, measureS, idleS, rate);
             System.out.println(line);
             lines.add(line);
         }
-        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-        Path out = Path.of("target", "jmh-results", "churn-" + stamp + ".txt");
+        var stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        var out = Path.of("target", "jmh-results", "churn-" + stamp + ".txt");
         Files.createDirectories(out.getParent());
-        try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(out))) {
+        try (var w = new PrintWriter(Files.newBufferedWriter(out))) {
             w.println(header);
             lines.forEach(w::println);
         }
@@ -93,12 +93,12 @@ public final class CacheChurnRunner {
         cmd.addAll(List.of("-cp", System.getProperty("java.class.path"), CacheChurnRunner.class.getName(),
             "--child", "--threads", "" + threads, "--ttl-ms", "" + ttlMs, "--warmup-s", "" + warmupS,
             "--measure-s", "" + measureS, "--idle-s", "" + idleS, "--rate", "" + rate, v));
-        Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-        String last = "";
-        for (String l : new String(p.getInputStream().readAllBytes()).split("\n"))
+        var p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+        var last = "";
+        for (var l : new String(p.getInputStream().readAllBytes()).split("\n"))
             if (l.startsWith(v + " ") || l.startsWith(String.format(Locale.ROOT, "%-20s", v)))
                 last = l;
-        int rc = p.waitFor();
+        var rc = p.waitFor();
         return rc == 0 && !last.isEmpty() ? last : String.format(Locale.ROOT, "%-20s FAILED (exit %d)", v, rc);
     }
 
@@ -112,22 +112,22 @@ public final class CacheChurnRunner {
     static String runOne(String variant, int threads, int ttlMs, int warmupS, int measureS, int idleS,
                          long rate)
             throws InterruptedException {
-        Duration ttl = Duration.ofMillis(ttlMs);
-        CacheAdapters.TtlCache cache = CacheAdapters.create(CacheAdapters.impl(variant),
+        var ttl = Duration.ofMillis(ttlMs);
+        var cache = CacheAdapters.create(CacheAdapters.impl(variant),
             CacheAdapters.Ttl.of(CacheAdapters.mode(variant), ttl), "none", 1 << 16, null);
-        boolean perEntry = CacheAdapters.mode(variant).equals("perEntry");
-        Counter[] counters = new Counter[threads];
-        Thread[] ws = new Thread[threads];
-        java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean(true);
-        for (int t = 0; t < threads; t++) {
-            Counter c = counters[t] = new Counter();
+        var perEntry = CacheAdapters.mode(variant).equals("perEntry");
+        var counters = new Counter[threads];
+        var ws = new Thread[threads];
+        var running = new java.util.concurrent.atomic.AtomicBoolean(true);
+        for (var t = 0; t < threads; t++) {
+            var c = counters[t] = new Counter();
             final int tid = t, n = threads;
             // paced mode: each thread inserts 1024 keys every batchNanos
             final long batchNanos = rate == 0 ? 0 : (long) (1024e9 * threads / rate);
             ws[t] = new Thread(() -> {
                 long local = 0;
-                int key = tid;
-                long next = System.nanoTime();
+                var key = tid;
+                var next = System.nanoTime();
                 while (running.get()) {
                     if (batchNanos != 0) {
                         next += batchNanos;
@@ -135,7 +135,7 @@ public final class CacheChurnRunner {
                         while ((wait = next - System.nanoTime()) > 0)
                             java.util.concurrent.locks.LockSupport.parkNanos(wait);
                     }
-                    for (int j = 0; j < 1024; j++) {
+                    for (var j = 0; j < 1024; j++) {
                         Integer k = key;              // fresh boxed key each op (beyond the Integer cache)
                         key += n;
                         if (perEntry) cache.putTtl(k, k, (int) local + j);
@@ -146,47 +146,47 @@ public final class CacheChurnRunner {
                 }
             }, "writer-" + t);
         }
-        for (int t = 0; t < threads; t++)
+        for (var t = 0; t < threads; t++)
             ws[t].setDaemon(true);
-        for (Thread w : ws) w.start();
+        for (var w : ws) w.start();
         Thread.sleep(warmupS * 1000L);
 
         long ops0 = sum(counters), t0 = System.nanoTime();
         long liveSum = 0, liveMax = 0, samples = 0;
-        long end = t0 + measureS * 1_000_000_000L;
+        var end = t0 + measureS * 1_000_000_000L;
         while (System.nanoTime() < end) {
             Thread.sleep(100);
-            long live = cache.liveNoMaintenance(sum(counters));
+            var live = cache.liveNoMaintenance(sum(counters));
             liveSum += live;
             liveMax = Math.max(liveMax, live);
             samples++;
         }
         long ops1 = sum(counters), t1 = System.nanoTime();
         running.set(false);
-        for (Thread w : ws) w.join();
-        long inserted = sum(counters);
+        for (var w : ws) w.join();
+        var inserted = sum(counters);
         // writers stopped: does anything clean up without calls?
-        long idleStart = cache.liveNoMaintenance(inserted);
+        var idleStart = cache.liveNoMaintenance(inserted);
         Thread.sleep(idleS * 1000L);
-        long idleEnd = cache.liveNoMaintenance(inserted);
+        var idleEnd = cache.liveNoMaintenance(inserted);
         cache.close();
 
-        double measured = (ops1 - ops0) / ((t1 - t0) / 1e9);    // ops/s
+        var measured = (ops1 - ops0) / ((t1 - t0) / 1e9);    // ops/s
         double meanTtlS = 0;                                   // per-entry TTLs span [ttl, 2 ttl)
         if (perEntry) {
-            for (Duration d : CacheAdapters.Ttl.of("perEntry", ttl).perEntry()) meanTtlS += d.toNanos() / 1e9;
+            for (var d : CacheAdapters.Ttl.of("perEntry", ttl).perEntry()) meanTtlS += d.toNanos() / 1e9;
             meanTtlS /= CacheAdapters.TTL_TABLE;
         } else {
             meanTtlS = ttlMs / 1000.0;
         }
-        double ideal = measured * meanTtlS;
+        var ideal = measured * meanTtlS;
         return String.format(Locale.ROOT, "%-20s %12.2f %12d %12d %10.2f %12d %12d",
             variant, measured / 1e6, liveSum / Math.max(1, samples), liveMax, liveMax / ideal, idleStart, idleEnd);
     }
 
     private static long sum(Counter[] cs) {
         long s = 0;
-        for (Counter c : cs) s += c.ops;
+        for (var c : cs) s += c.ops;
         return s;
     }
 }

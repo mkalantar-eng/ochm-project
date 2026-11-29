@@ -63,11 +63,11 @@ class OrderStoreTest {
     void underConcurrentWritesTheIndexMatchesThePrimaryMap() throws Exception {
         String[] customers = {"c0", "c1", "c2", "c3", "c4"};
         List<Thread> ts = new ArrayList<>();
-        for (int t = 0; t < 6; t++) {
-            Thread th = new Thread(() -> {
-                ThreadLocalRandom r = ThreadLocalRandom.current();
-                for (int i = 0; i < 20_000; i++) {
-                    String id = "o" + r.nextInt(200);           // few ids: lots of races per order
+        for (var t = 0; t < 6; t++) {
+            var th = new Thread(() -> {
+                var r = ThreadLocalRandom.current();
+                for (var i = 0; i < 20_000; i++) {
+                    var id = "o" + r.nextInt(200);           // few ids: lots of races per order
                     if (r.nextInt(4) == 0) store.close(id);
                     else store.save(order(id, customers[r.nextInt(customers.length)]));
                 }
@@ -75,14 +75,14 @@ class OrderStoreTest {
             ts.add(th);
             th.start();
         }
-        for (Thread th : ts) th.join();
+        for (var th : ts) th.join();
         // rebuild the index from the primary map and compare
         Map<String, Set<String>> expected = new HashMap<>();
-        for (int i = 0; i < 200; i++) {
-            Order o = store.get("o" + i);
+        for (var i = 0; i < 200; i++) {
+            var o = store.get("o" + i);
             if (o != null) expected.computeIfAbsent(o.customer(), c -> new HashSet<>()).add(o.id());
         }
-        for (String c : customers)
+        for (var c : customers)
             assertEquals(expected.getOrDefault(c, Set.of()), store.openOrdersOf(c), c);
     }
 }

@@ -13,6 +13,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
@@ -23,7 +25,7 @@ class ExpiryTest {
 
     /** One expiry tick: 2^28 ns, about 268 ms. */
     static final long TICK = 1L << 28;
-    static final Duration NEVER = ObservableConcurrentHashMap.EXPIRY_NEVER;
+    static final Duration NEVER = ExpiringMap.EXPIRY_NEVER;
 
     final ManualTicker ticker = new ManualTicker();
 
@@ -35,7 +37,7 @@ class ExpiryTest {
 
     @Test
     void mapWithoutTtlsNeverCreatesAnIndex() {
-        ObservableConcurrentHashMap<String,String> m = new ObservableConcurrentHashMap<>();
+        var m = new ObservableConcurrentHashMap<String,String>();
         m.put("a", "1");
         m.computeIfAbsent("b", k -> "2");
         m.merge("a", "x", String::concat);
@@ -78,11 +80,11 @@ class ExpiryTest {
         var m = map(Duration.ofSeconds(10));
         m.put("k", "v1", Duration.ofSeconds(1));
         ticker.advance(Duration.ofMillis(500));
-        assertEquals("v1", m.put("k", "v2", ObservableConcurrentHashMap.KEEP_TTL));
+        assertEquals("v1", m.put("k", "v2", ExpiringMap.KEEP_TTL));
         ticker.advance(Duration.ofSeconds(1));
         assertNull(m.get("k"));
         // a new entry with KEEP_TTL gets the default
-        m.put("n", "v", ObservableConcurrentHashMap.KEEP_TTL);
+        m.put("n", "v", ExpiringMap.KEEP_TTL);
         ticker.advance(Duration.ofSeconds(5));
         assertEquals("v", m.get("n"));
     }
@@ -111,7 +113,7 @@ class ExpiryTest {
     void constructorRejectsBadDefaults() {
         assertThrows(IllegalArgumentException.class, () -> map(Duration.ZERO));
         assertThrows(IllegalArgumentException.class, () -> map(Duration.ofSeconds(-1)));
-        assertThrows(IllegalArgumentException.class, () -> map(ObservableConcurrentHashMap.KEEP_TTL));
+        assertThrows(IllegalArgumentException.class, () -> map(ExpiringMap.KEEP_TTL));
         assertThrows(NullPointerException.class, () -> map(null));
     }
 
@@ -142,7 +144,7 @@ class ExpiryTest {
     @Test
     void writesTreatExpiredEntriesAsAbsent() {
         var m = map(Duration.ofSeconds(1));
-        for (String k : List.of("put", "pia", "rep", "rem", "remkv", "cia", "cip", "cmp", "mrg"))
+        for (var k : List.of("put", "pia", "rep", "rem", "remkv", "cia", "cip", "cmp", "mrg"))
             m.put(k, "old");
         ticker.advance(Duration.ofSeconds(2));
 
@@ -180,12 +182,12 @@ class ExpiryTest {
     @Test
     void viewsAndBulkOperationsSkipExpiredEntries() {
         var m = map(NEVER);
-        for (int i = 0; i < 100; i++)
+        for (var i = 0; i < 100; i++)
             m.put("k" + i, "v" + i, (i % 2 == 0) ? Duration.ofSeconds(1) : NEVER);
         ticker.advance(Duration.ofSeconds(2));
 
         Set<String> expected = new HashSet<>();
-        for (int i = 1; i < 100; i += 2)
+        for (var i = 1; i < 100; i += 2)
             expected.add("k" + i);
         assertEquals(expected, new HashSet<>(m.keySet()));
         assertEquals(50, countIter(m.values().iterator()));
@@ -204,7 +206,7 @@ class ExpiryTest {
     }
 
     static int countIter(java.util.Iterator<?> it) {
-        int n = 0;
+        var n = 0;
         while (it.hasNext()) { it.next(); n++; }
         return n;
     }
@@ -214,7 +216,7 @@ class ExpiryTest {
     @Test
     void sizeDrainsDueEntries() {
         var m = map(Duration.ofSeconds(1));
-        for (int i = 0; i < 1000; i++)
+        for (var i = 0; i < 1000; i++)
             m.put("k" + i, "v");
         assertEquals(1000, m.size());
         ticker.advance(Duration.ofSeconds(2));
@@ -226,7 +228,7 @@ class ExpiryTest {
     @Test
     void expireNowRespectsItsBudgetAndResumes() {
         var m = map(Duration.ofSeconds(1));
-        for (int i = 0; i < 100; i++)
+        for (var i = 0; i < 100; i++)
             m.put("k" + i, "v");
         ticker.advance(Duration.ofSeconds(2));
         assertEquals(10, m.expireNow(10));
@@ -242,7 +244,7 @@ class ExpiryTest {
     @Test
     void writesDrainOnceATickHasPassed() {
         var m = map(Duration.ofSeconds(1));
-        for (int i = 0; i < 500; i++)
+        for (var i = 0; i < 500; i++)
             m.put("k" + i, "v");
         ticker.advance(Duration.ofSeconds(2));
         m.put("trigger", "v");                // passes the tick gate and drains
@@ -253,7 +255,7 @@ class ExpiryTest {
     void extendedDeadlinesAreRefiledNotExpired() {
         var m = map(Duration.ofSeconds(1));
         m.put("k", "v");
-        for (int i = 0; i < 20; i++) {          // keep rewriting: always fresh
+        for (var i = 0; i < 20; i++) {          // keep rewriting: always fresh
             ticker.advance(Duration.ofMillis(500));
             m.put("k", "v" + i);
             assertEquals(0, m.expireNow());
@@ -282,7 +284,7 @@ class ExpiryTest {
     void ttlsBeyondOneWheelRevolution() {
         var m = map(NEVER);
         m.put("k", "v", Duration.ofHours(1));   // ~13 revolutions of ~18 min
-        for (int i = 0; i < 59; i++) {
+        for (var i = 0; i < 59; i++) {
             ticker.advance(Duration.ofMinutes(1));
             assertEquals(0, m.expireNow());
         }
@@ -297,7 +299,7 @@ class ExpiryTest {
     @Test
     void longIdleGapsDrainEverySlotOnce() {
         var m = map(NEVER);
-        for (int i = 0; i < 2000; i++)
+        for (var i = 0; i < 2000; i++)
             m.put("k" + i, "v", Duration.ofSeconds(1 + i));
         ticker.advance(Duration.ofDays(3));
         assertEquals(2000, m.expireNow());
@@ -311,7 +313,7 @@ class ExpiryTest {
         m.put("k", "v");
         assertEquals(NEVER, m.getTtl("k"));
         assertTrue(m.setTtl("k", Duration.ofSeconds(10)));
-        Duration ttl = m.getTtl("k");
+        var ttl = m.getTtl("k");
         assertTrue(ttl.compareTo(Duration.ofSeconds(10)) >= 0, ttl.toString());
         assertTrue(ttl.compareTo(Duration.ofSeconds(10).plusNanos(TICK)) <= 0, ttl.toString());
         assertTrue(m.setTtl("k", NEVER));
@@ -328,7 +330,7 @@ class ExpiryTest {
         m.put("never", "v");
         assertEquals(Long.MAX_VALUE, m.nextExpiryDelay(TimeUnit.NANOSECONDS));
         m.put("k", "v", Duration.ofSeconds(5));
-        long d = m.nextExpiryDelay(TimeUnit.NANOSECONDS);
+        var d = m.nextExpiryDelay(TimeUnit.NANOSECONDS);
         assertTrue(d >= Duration.ofSeconds(5).toNanos(), "never early: " + d);
         assertTrue(d <= Duration.ofSeconds(5).toNanos() + 2 * TICK, "about one tick late at most: " + d);
         ticker.advance(Duration.ofSeconds(6));
@@ -342,14 +344,14 @@ class ExpiryTest {
     @Test
     void entriesSurviveResizeAndStillExpire() {
         var m = new ObservableConcurrentHashMap<Integer,Integer>(2, Duration.ofSeconds(1), ticker);
-        for (int i = 0; i < 50_000; i++)          // many resizes copy the nodes
+        for (var i = 0; i < 50_000; i++)          // many resizes copy the nodes
             m.put(i, i);
         ticker.advance(Duration.ofMillis(500));
-        for (int i = 0; i < 50_000; i += 2)       // refresh half
+        for (var i = 0; i < 50_000; i += 2)       // refresh half
             m.put(i, -i);
         ticker.advance(Duration.ofMillis(800));
         assertEquals(25_000, m.expireNow());
-        for (int i = 0; i < 50_000; i++)
+        for (var i = 0; i < 50_000; i++)
             assertEquals(i % 2 == 0 ? Integer.valueOf(-i) : null, m.get(i));
         ticker.advance(Duration.ofSeconds(1));
         assertEquals(25_000, m.expireNow());
@@ -364,7 +366,7 @@ class ExpiryTest {
     @Test
     void treeBinsExpireAndHide() {
         var m = new ObservableConcurrentHashMap<Collider,String>(256, Duration.ofSeconds(1), ticker);
-        for (int i = 0; i < 40; i++)              // one bin, treeified
+        for (var i = 0; i < 40; i++)              // one bin, treeified
             m.put(new Collider(i), "v" + i, (i < 20) ? Duration.ofSeconds(1) : NEVER);
         ticker.advance(Duration.ofSeconds(2));
         // put meets the expired TreeNode under the bin lock and reuses it;
@@ -374,7 +376,7 @@ class ExpiryTest {
         assertNull(m.computeIfPresent(new Collider(4), (k, v) -> "x"));
         assertEquals("m", m.merge(new Collider(5), "m", String::concat));
         assertEquals(0, m.expireNow());
-        for (int i = 0; i < 40; i++)
+        for (var i = 0; i < 40; i++)
             assertEquals(i == 3 ? "again" : i == 5 ? "m" : i < 20 ? null : "v" + i,
                          m.get(new Collider(i)));          // 20 expired; 3 handled by the writes
         assertEquals(22, m.size());               // 20 never + k3 + k5 (k4 removed)
@@ -412,16 +414,16 @@ class ExpiryTest {
         m.put("hour", "v", Duration.ofHours(1));
         ticker.advance(Duration.ofSeconds(2));
 
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        try (ObjectOutputStream out = new ObjectOutputStream(bos)) { out.writeObject(m); }
+        var bos = new ByteArrayOutputStream();
+        try (var out = new ObjectOutputStream(bos)) { out.writeObject(m); }
         @SuppressWarnings("unchecked")
-        ObservableConcurrentHashMap<String,String> copy = (ObservableConcurrentHashMap<String,String>)
+        var copy = (ObservableConcurrentHashMap<String,String>)
             new ObjectInputStream(new ByteArrayInputStream(bos.toByteArray())).readObject();
 
         assertEquals(Set.of("never", "hour"), copy.keySet());
         assertEquals(Duration.ofMinutes(5), copy.defaultTtl());
         assertEquals(NEVER, copy.getTtl("never"));
-        Duration left = copy.getTtl("hour");
+        var left = copy.getTtl("hour");
         assertTrue(left.compareTo(Duration.ofMinutes(59)) > 0 && left.compareTo(Duration.ofHours(1)) < 0,
                    left.toString());
     }
@@ -430,20 +432,20 @@ class ExpiryTest {
 
     @Test
     void untimedFastPathHandsOverWhenTheFirstTtlWriteRaces() throws Exception {
-        for (int round = 0; round < 20; round++) {
+        for (var round = 0; round < 20; round++) {
             var m = new ObservableConcurrentHashMap<Integer,Integer>(16, NEVER, ticker);
             int keys = 512, threads = 4;
-            CountDownLatch go = new CountDownLatch(1);
+            var go = new CountDownLatch(1);
             List<Thread> ts = new ArrayList<>();
             List<Throwable> errors = java.util.Collections.synchronizedList(new ArrayList<>());
-            for (int t = 0; t < threads; t++) {
-                final boolean ttlWriter = (t == 0);
-                Thread th = new Thread(() -> {
+            for (var t = 0; t < threads; t++) {
+                final var ttlWriter = (t == 0);
+                var th = new Thread(() -> {
                     try {
                         go.await();
-                        ThreadLocalRandom r = ThreadLocalRandom.current();
-                        for (int i = 0; i < 20_000; i++) {
-                            int k = r.nextInt(keys);
+                        var r = ThreadLocalRandom.current();
+                        for (var i = 0; i < 20_000; i++) {
+                            var k = r.nextInt(keys);
                             if (ttlWriter && i % 4 == 0)
                                 m.put(k, -1, Duration.ofSeconds(1));      // the first one creates the index
                             else switch (r.nextInt(4)) {
@@ -461,15 +463,15 @@ class ExpiryTest {
                 th.start();
             }
             go.countDown();
-            for (Thread th : ts)
+            for (var th : ts)
                 th.join();
             assertEquals(List.of(), errors);
             // a value of -1 can only come from a TTL write: after its TTL it must be gone,
             // and every value written by a plain put must never expire
             ticker.advance(Duration.ofSeconds(5));
             m.expireNow();
-            for (int k = 0; k < keys; k++) {
-                Integer v = m.get(k);
+            for (var k = 0; k < keys; k++) {
+                var v = m.get(k);
                 assertTrue(v == null || v != -1, "TTL entry outlived its TTL: " + k);
                 if (v != null)
                     assertEquals(NEVER, m.getTtl(k), "plain write kept a TTL: " + k);
@@ -481,19 +483,19 @@ class ExpiryTest {
     @Test
     void concurrentWritersReadersAndDrainsKeepCountsConsistent() throws Exception {
         var m = new ObservableConcurrentHashMap<Integer,Integer>(16, Duration.ofSeconds(1), ticker);
-        int threads = Math.max(4, Runtime.getRuntime().availableProcessors());
-        int keys = 20_000;
-        CountDownLatch go = new CountDownLatch(1);
+        var threads = Math.max(4, Runtime.getRuntime().availableProcessors());
+        var keys = 20_000;
+        var go = new CountDownLatch(1);
         List<Thread> ts = new ArrayList<>();
         List<Throwable> errors = java.util.Collections.synchronizedList(new ArrayList<>());
-        for (int t = 0; t < threads; t++) {
-            final int id = t;
-            Thread th = new Thread(() -> {
+        for (var t = 0; t < threads; t++) {
+            final var id = t;
+            var th = new Thread(() -> {
                 try {
                     go.await();
-                    ThreadLocalRandom r = ThreadLocalRandom.current();
-                    for (int i = 0; i < 200_000; i++) {
-                        int k = r.nextInt(keys);
+                    var r = ThreadLocalRandom.current();
+                    for (var i = 0; i < 200_000; i++) {
+                        var k = r.nextInt(keys);
                         switch (r.nextInt(8)) {
                             case 0 -> m.put(k, k, Duration.ofMillis(r.nextInt(1, 3000)));
                             case 1 -> m.remove(k);
@@ -513,20 +515,20 @@ class ExpiryTest {
             th.start();
         }
         go.countDown();
-        for (Thread th : ts)
+        for (var th : ts)
             th.join();
         assertEquals(List.of(), errors);
 
         // whatever is live now is countable; after everything expires, nothing is left
-        int live = 0;
-        for (int k = 0; k < keys; k++)
+        var live = 0;
+        for (var k = 0; k < keys; k++)
             if (m.get(k) != null) live++;
         assertEquals(live, countIter(m.keySet().iterator()));
         ticker.advance(Duration.ofSeconds(10));
         m.expireNow();
         assertEquals(0, m.mappingCountNoDrain());
         assertTrue(m.isEmpty());
-        for (int k = 0; k < keys; k++)
+        for (var k = 0; k < keys; k++)
             assertNull(m.get(k));
     }
 
@@ -540,7 +542,7 @@ class ExpiryTest {
     void sharedExpiryRemovesEveryKeyExactlyOnce() throws Exception {
         ObservableConcurrentHashMap<Integer,Integer> m =
             new ObservableConcurrentHashMap<>(16, Duration.ofNanos(TICK), ticker);
-        java.util.concurrent.ConcurrentHashMap<Integer,Integer> seen = new java.util.concurrent.ConcurrentHashMap<>();
+        ConcurrentMap<Integer,Integer> seen = new ConcurrentHashMap<>();
         List<String> dup = java.util.Collections.synchronizedList(new ArrayList<>());
         m.addMapListener(new MapListener<>() {
             public void entryDeleted(MapEvent<Integer,Integer> e) {
@@ -549,8 +551,8 @@ class ExpiryTest {
             }
         }, false, Delivery.SYNC_UNDER_LOCK);
         int writers = 4, perWriter = 200_000;
-        java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean();
-        Thread clock = new Thread(() -> {
+        var done = new java.util.concurrent.atomic.AtomicBoolean();
+        var clock = new Thread(() -> {
             while (!done.get()) {
                 ticker.advance(TICK / 4);
                 Thread.onSpinWait();
@@ -559,11 +561,11 @@ class ExpiryTest {
         clock.start();
         List<Thread> ts = new ArrayList<>();
         List<Throwable> errors = java.util.Collections.synchronizedList(new ArrayList<>());
-        for (int t = 0; t < writers; t++) {
-            final int base = t * perWriter;
-            Thread th = new Thread(() -> {
+        for (var t = 0; t < writers; t++) {
+            final var base = t * perWriter;
+            var th = new Thread(() -> {
                 try {
-                    for (int i = 0; i < perWriter; i++)
+                    for (var i = 0; i < perWriter; i++)
                         m.put(base + i, i);
                 } catch (Throwable e) {
                     errors.add(e);
@@ -572,7 +574,7 @@ class ExpiryTest {
             ts.add(th);
             th.start();
         }
-        for (Thread th : ts) th.join();
+        for (var th : ts) th.join();
         done.set(true);
         clock.join();
         ticker.advance(TICK * 10);
@@ -590,11 +592,11 @@ class ExpiryTest {
     void putRemoveChurnWithLongTtlKeepsTheIndexBounded() {
         ObservableConcurrentHashMap<Integer,Integer> m =
             new ObservableConcurrentHashMap<>(16, Duration.ofHours(1), ticker);
-        int live = 10_000;
-        for (int i = 0; i < live; i++)
+        var live = 10_000;
+        for (var i = 0; i < live; i++)
             m.put(i, i);
         long maxIndexed = 0;
-        for (int i = 0; i < 2_000_000; i++) {
+        for (var i = 0; i < 2_000_000; i++) {
             Integer k = live + (i & 0xFFFF);
             m.put(k, k);
             m.remove(k);
@@ -604,7 +606,7 @@ class ExpiryTest {
             }
         }
         m.expireNow();
-        long[] st = m.indexStats();
+        var st = m.indexStats();
         assertTrue(st[1] > 0, "no compaction sweep ran");
         assertTrue(st[0] <= 2L * live + ObservableConcurrentHashMap.WHEEL_SLOTS, "index after drain: " + st[0]);
         // between ticks garbage grows by one tick's removals, plus a sweep's lag
@@ -619,13 +621,13 @@ class ExpiryTest {
         // so the wheel references the originals, not the table's copies
         ObservableConcurrentHashMap<Integer,Integer> m =
             new ObservableConcurrentHashMap<>(16, Duration.ofHours(1), ticker);
-        int live = 5_000;
+        var live = 5_000;
         // scrambled keys (an odd multiplier is a bijection): bins hold several
         // nodes with mixed split bits, so transfer copies most of them
         // (sequential keys would give one node per bin, which is moved, not copied)
-        for (int i = 0; i < live; i++)
+        for (var i = 0; i < live; i++)
             m.put(i * 0x61C88647, i, Duration.ofNanos(3 * TICK));
-        for (int i = 0; i < 200_000; i++) {     // churn on other keys: triggers sweeps
+        for (var i = 0; i < 200_000; i++) {     // churn on other keys: triggers sweeps
             Integer k = (1_000_000 + (i & 0xFFF)) * 0x61C88647;
             m.put(k, k);
             m.remove(k);
@@ -643,15 +645,15 @@ class ExpiryTest {
 
     @Test
     void bulkOperationsHideExpiredEntriesBeforeTheyAreRemoved() {
-        ObservableConcurrentHashMap<String,String> m = map(NEVER);
-        for (int i = 0; i < 100; i++)
+        var m = map(NEVER);
+        for (var i = 0; i < 100; i++)
             m.put("k" + i, "v" + i, (i % 2 == 0) ? Duration.ofSeconds(1) : NEVER);
         ticker.advance(Duration.ofSeconds(2));
         // nothing below drains: the 50 expired entries are still in the table
         assertEquals(100, m.mappingCountNoDrain());
         assertEquals(50, m.reduceValuesToLong(Long.MAX_VALUE, v -> 1L, 0L, Long::sum));   // sequential
         assertEquals(50, m.reduceValuesToLong(1, v -> 1L, 0L, Long::sum));                // parallel
-        java.util.concurrent.atomic.LongAdder n = new java.util.concurrent.atomic.LongAdder();
+        var n = new java.util.concurrent.atomic.LongAdder();
         m.forEach(Long.MAX_VALUE, (k, v) -> n.increment());
         m.forEach(1, (k, v) -> n.increment());
         assertEquals(100, n.sum());
@@ -673,13 +675,13 @@ class ExpiryTest {
 
     @Test
     void absentOnlyFastPathsSeeEveryNodeOfTheBinAndSkipExpiredOnes() {
-        for (int keys : new int[] {4, 12}) {          // 4: a chain; 12: a TreeBin (capacity 64)
-            ManualTicker ticker = new ManualTicker();
-            ObservableConcurrentHashMap<Col,String> m =
-                new ObservableConcurrentHashMap<>(64, NEVER, ticker);
-            for (int i = 0; i < keys; i++)          // odd ids expire, even ids never do
+        for (var keys : new int[] {4, 12}) {          // 4: a chain; 12: a TreeBin (capacity 64)
+            var ticker = new ManualTicker();
+            ExpiringMap<Col,String> m = new ObservableConcurrentHashMap<>(64, NEVER, ticker);
+            for (var i = 0; i < keys; i++)          // odd ids expire, even ids never do
                 m.put(new Col(i), "v" + i, (i % 2 == 1) ? Duration.ofSeconds(1) : NEVER);
-            Col last = new Col(keys - 2), lastOdd = new Col(keys - 1);   // the bin's last never / expiring keys
+            var last = new Col(keys - 2);      // the bin's last never / expiring keys
+            var lastOdd = new Col(keys - 1);
             // hits on a node that is not the bin's first: value returned, function not called
             assertEquals("v" + last.id(), m.putIfAbsent(last, "x"));
             assertEquals("v" + last.id(), m.computeIfAbsent(last, k -> { throw new AssertionError("called"); }));
@@ -695,12 +697,12 @@ class ExpiryTest {
 
     @Test
     void absentOnlyFastPathsWithoutTtlsSeeEveryNodeOfTheBin() {
-        ObservableConcurrentHashMap<Col,String> m = new ObservableConcurrentHashMap<>(64);
-        for (int i = 0; i < 12; i++) {
+        var m = new ObservableConcurrentHashMap<Col,String>(64);
+        for (var i = 0; i < 12; i++) {
             m.put(new Col(i), "v" + i);
-            for (int j = 0; j <= i; j++) {             // chain first, then a TreeBin
+            for (var j = 0; j <= i; j++) {             // chain first, then a TreeBin
                 assertEquals("v" + j, m.putIfAbsent(new Col(j), "x"));
-                final int jj = j;
+                final var jj = j;
                 assertEquals("v" + j, m.computeIfAbsent(new Col(j), k -> "y" + jj));
             }
         }

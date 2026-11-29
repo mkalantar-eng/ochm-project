@@ -3,7 +3,9 @@ package org.ochm;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Queue;
 
 /**
  * Immutable snapshot of a map's listener registrations, replaced on every
@@ -43,8 +45,8 @@ final class ListenerSupport {
     private ListenerSupport(Registration[] all, Map<Object, Registration[]> byKey) {
         this.all = all;
         this.byKey = byKey;
-        int modes = modesOf(all);                 // bit per Delivery ordinal
-        for (Registration[] rs : byKey.values())
+        var modes = modesOf(all);                 // bit per Delivery ordinal
+        for (var rs : byKey.values())
             modes |= modesOf(rs);
         this.hasAfter = (modes & bit(Delivery.SYNC_AFTER_LOCK)) != 0;
         this.hasUnderLock = (modes & bit(Delivery.SYNC_UNDER_LOCK)) != 0;
@@ -57,15 +59,15 @@ final class ListenerSupport {
     }
 
     private static int modesOf(Registration[] regs) {
-        int m = 0;
-        for (Registration r : regs)
+        var m = 0;
+        for (var r : regs)
             m |= bit(r.delivery);
         return m;
     }
 
     /** True if some registration in regs uses the given mode. */
     static boolean any(Registration[] regs, Delivery mode) {
-        for (Registration r : regs)
+        for (var r : regs)
             if (r.delivery == mode)
                 return true;
         return false;
@@ -79,12 +81,12 @@ final class ListenerSupport {
     Registration[] match(Object key) {
         if (byKey.isEmpty())
             return all;
-        Registration[] k = byKey.get(key);
+        var k = byKey.get(key);
         if (k == null)
             return all;
         if (all.length == 0)
             return k;
-        Registration[] r = Arrays.copyOf(all, all.length + k.length);
+        var r = Arrays.copyOf(all, all.length + k.length);
         System.arraycopy(k, 0, r, all.length, k.length);
         return r;
     }
@@ -93,10 +95,10 @@ final class ListenerSupport {
     Registration[] everyone() {
         if (byKey.isEmpty())
             return all;
-        java.util.LinkedHashMap<MapListener<?,?>, Registration> m = new java.util.LinkedHashMap<>();
-        for (Registration r : all) m.putIfAbsent(r.listener, r);
-        for (Registration[] rs : byKey.values())
-            for (Registration r : rs) m.putIfAbsent(r.listener, r);
+        var m = new LinkedHashMap<MapListener<?,?>, Registration>();
+        for (var r : all) m.putIfAbsent(r.listener, r);
+        for (var rs : byKey.values())
+            for (var r : rs) m.putIfAbsent(r.listener, r);
         return m.values().toArray(NONE);
     }
 
@@ -104,7 +106,7 @@ final class ListenerSupport {
     ListenerSupport with(Object key, Registration reg) {
         if (key == null)
             return new ListenerSupport(put(all, reg), byKey);
-        HashMap<Object, Registration[]> m = new HashMap<>(byKey);
+        var m = new HashMap<>(byKey);
         m.put(key, put(m.getOrDefault(key, NONE), reg));
         return new ListenerSupport(all, Map.copyOf(m));
     }
@@ -113,31 +115,31 @@ final class ListenerSupport {
     ListenerSupport without(Object key, MapListener<?,?> listener) {
         if (key == null)
             return new ListenerSupport(remove(all, listener), byKey);
-        Registration[] cur = byKey.get(key);
+        var cur = byKey.get(key);
         if (cur == null)
             return this;
-        HashMap<Object, Registration[]> m = new HashMap<>(byKey);
-        Registration[] next = remove(cur, listener);
+        var m = new HashMap<>(byKey);
+        var next = remove(cur, listener);
         if (next.length == 0) m.remove(key); else m.put(key, next);
         return new ListenerSupport(all, Map.copyOf(m));
     }
 
     private static Registration[] put(Registration[] a, Registration reg) {
-        for (int i = 0; i < a.length; i++)
+        for (var i = 0; i < a.length; i++)
             if (a[i].listener == reg.listener) {
-                Registration[] c = a.clone();
+                var c = a.clone();
                 c[i] = reg;
                 return c;
             }
-        Registration[] c = Arrays.copyOf(a, a.length + 1);
+        var c = Arrays.copyOf(a, a.length + 1);
         c[a.length] = reg;
         return c;
     }
 
     private static Registration[] remove(Registration[] a, MapListener<?,?> l) {
-        for (int i = 0; i < a.length; i++)
+        for (var i = 0; i < a.length; i++)
             if (a[i].listener == l) {
-                Registration[] c = new Registration[a.length - 1];
+                var c = new Registration[a.length - 1];
                 System.arraycopy(a, 0, c, 0, i);
                 System.arraycopy(a, i + 1, c, i, a.length - i - 1);
                 return c;
@@ -177,7 +179,7 @@ final class ListenerSupport {
 
     /** Delivers to every registration of the given mode. */
     static void deliver(Registration[] regs, Delivery mode, MapEvent<?,?> e) {
-        for (Registration r : regs)
+        for (var r : regs)
             if (r.delivery == mode)
                 invoke(r, e);
     }
@@ -194,16 +196,16 @@ final class ListenerSupport {
      */
     private static final class Delivering {
         boolean active;
-        ArrayDeque<Object> queue;           // (Registration[], MapEvent) pairs, flattened
+        Queue<Object> queue;                // (Registration[], MapEvent) pairs, flattened
     }
 
     private static final ThreadLocal<Delivering> STATE = ThreadLocal.withInitial(Delivering::new);
 
     /** Delivers mode-B events in order; nested deliveries are queued (flattened). */
     static void deliverAfterLock(Registration[] regs, MapEvent<?,?> e1, MapEvent<?,?> e2) {
-        Delivering d = STATE.get();
+        var d = STATE.get();
         if (d.active) {                        // inside a listener: queue, don't nest
-            ArrayDeque<Object> q = d.queue;
+            var q = d.queue;
             if (q == null)
                 d.queue = q = new ArrayDeque<>();
             if (e1 != null) { q.add(regs); q.add(e1); }
@@ -214,14 +216,14 @@ final class ListenerSupport {
         try {
             if (e1 != null) deliver(regs, Delivery.SYNC_AFTER_LOCK, e1);
             if (e2 != null) deliver(regs, Delivery.SYNC_AFTER_LOCK, e2);
-            ArrayDeque<Object> q = d.queue;
+            var q = d.queue;
             if (q != null) {
                 for (Object r; (r = q.poll()) != null; )
                     deliver((Registration[]) r, Delivery.SYNC_AFTER_LOCK, (MapEvent<?,?>) q.poll());
             }
         } finally {
             d.active = false;
-            ArrayDeque<Object> q = d.queue;
+            var q = d.queue;
             if (q != null)
                 q.clear();                     // only after an exception escaped deliver
         }

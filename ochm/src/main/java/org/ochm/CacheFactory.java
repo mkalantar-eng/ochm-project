@@ -1,10 +1,14 @@
 package org.ochm;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 import java.util.regex.Pattern;
 
@@ -54,12 +58,16 @@ public final class CacheFactory implements AutoCloseable {
         @Override public void wheelCreated(ObservableConcurrentHashMap<?,?> map) { CacheFactory.this.wheelCreated(map); }
         @Override public EventDispatcher eventDispatcher() { return CacheFactory.this.eventDispatcher(); }
     };
-    private final java.util.concurrent.atomic.AtomicInteger cacheCount = new java.util.concurrent.atomic.AtomicInteger();
-    private final java.util.concurrent.ConcurrentHashMap<String, CacheImpl<?,?>> caches =
-        new java.util.concurrent.ConcurrentHashMap<>();
-    private final CopyOnWriteArrayList<Scheme> schemes = new CopyOnWriteArrayList<>();
-    /** Caches with an expiry index: the timekeeper's work list. */
-    private final CopyOnWriteArrayList<ObservableConcurrentHashMap<?,?>> timed = new CopyOnWriteArrayList<>();
+    private final AtomicInteger cacheCount = new AtomicInteger();
+    private final ConcurrentMap<String, CacheImpl<?,?>> caches = new ConcurrentHashMap<>();
+    private final List<Scheme> schemes = new CopyOnWriteArrayList<>();
+    /**
+     * Caches with an expiry index: the timekeeper's work list. Held by
+     * identity: maps are equal when their contents are, so list methods
+     * that use equals (contains, remove) could confuse two caches. Added
+     * under the lock of this list; removed with removeIf (atomic).
+     */
+    private final List<ObservableConcurrentHashMap<?,?>> timed = new CopyOnWriteArrayList<>();
     private final Object lifecycle = new Object();
     private volatile boolean closed;
     private Thread timekeeper;              // guarded by lifecycle
@@ -72,11 +80,12 @@ public final class CacheFactory implements AutoCloseable {
         this.config = config;
         this.ticker = config.ticker();
         this.origin = ticker.read();
-        boolean tk = config.timekeeper() != FactoryConfig.TimekeeperMode.OFF;
+        var tk = config.timekeeper() != FactoryConfig.TimekeeperMode.OFF;
         this.clock = tk ? new TickClock() : null;
         this.callerDrainLag = !tk ? 0 : config.callerFallback() ? 2 : Integer.MAX_VALUE;
     }
 
+    /** The configuration this factory was created with. */
     public FactoryConfig config() { return config; }
 
     /**
@@ -89,7 +98,7 @@ public final class CacheFactory implements AutoCloseable {
     @SuppressWarnings("unchecked")
     public <K,V> Cache<K,V> getCache(String name) {
         Objects.requireNonNull(name);
-        CacheImpl<?,?> c = caches.get(name);
+        var c = caches.get(name);
         if (c != null)
             return (Cache<K,V>)c;
         return getOrCreate(name, (CacheConfig<K,V>)configFor(name), false);
@@ -110,7 +119,7 @@ public final class CacheFactory implements AutoCloseable {
     private <K,V> Cache<K,V> getOrCreate(String name, CacheConfig<K,V> cfg, boolean strict) {
         if (closed)
             throw new IllegalStateException("CacheFactory '" + config.name() + "' is closed");
-        CacheImpl<K,V> c = (CacheImpl<K,V>)caches.computeIfAbsent(name, n ->
+        var c = (CacheImpl<K,V>)caches.computeIfAbsent(name, n ->
             new CacheImpl<K,V>(n, this, cfg, ticker, origin, clock, hooks, callerDrainLag,
                                cacheCount.incrementAndGet() * 0x61C88647));
         if (strict && !c.config().equals(cfg))
@@ -132,10 +141,10 @@ public final class CacheFactory implements AutoCloseable {
     public void defineScheme(String namePattern, CacheConfig<?,?> config) {
         Objects.requireNonNull(namePattern);
         Objects.requireNonNull(config);
-        String[] parts = namePattern.split("\\*", -1);   // literal runs between wildcards
-        StringBuilder re = new StringBuilder();
-        int literal = 0;
-        for (int i = 0; i < parts.length; i++) {
+        var parts = namePattern.split("\\*", -1);   // literal runs between wildcards
+        var re = new StringBuilder();
+        var literal = 0;
+        for (var i = 0; i < parts.length; i++) {
             if (i > 0)
                 re.append(".*");
             re.append(Pattern.quote(parts[i]));
@@ -147,7 +156,7 @@ public final class CacheFactory implements AutoCloseable {
     /** The configuration a new cache of this name would get from getCache(name). */
     public CacheConfig<?,?> configFor(String name) {
         Scheme best = null;
-        for (Scheme s : schemes)
+        for (var s : schemes)
             if (s.regex().matcher(name).matches() &&
                 (best == null || s.literalChars() > best.literalChars()))
                 best = s;
@@ -165,7 +174,7 @@ public final class CacheFactory implements AutoCloseable {
      * a later getCache(name) creates a new cache. Does nothing if absent.
      */
     public void destroyCache(String name) {
-        CacheImpl<?,?> c = caches.remove(name);
+        var c = caches.remove(name);
         if (c != null)
             destroy(c, true, false);
     }
@@ -179,14 +188,14 @@ public final class CacheFactory implements AutoCloseable {
      * and may finish after this returns. Does nothing if absent.
      */
     public void destroyCacheNow(String name) {
-        CacheImpl<?,?> c = caches.remove(name);
+        var c = caches.remove(name);
         if (c != null)
             destroy(c, false, true);
     }
 
     private void destroy(CacheImpl<?,?> c, boolean waitForQueued, boolean discardQueued) {
         caches.remove(c.name(), c);
-        timed.remove(c);
+        timed.removeIf(m -> m == c);
         c.markDestroyed(waitForQueued, discardQueued);
     }
 
@@ -219,7 +228,7 @@ public final class CacheFactory implements AutoCloseable {
         if (d != null)
             d.flush(ObservableConcurrentHashMap.DESTROY_FLUSH_NANOS);   // once, for every cache
         List<CacheImpl<?,?>> all = new ArrayList<>(caches.values());
-        for (CacheImpl<?,?> c : all)
+        for (var c : all)
             destroy(c, false, false);
         if (d != null)
             d.shutdown(5_000_000_000L);
@@ -232,7 +241,7 @@ public final class CacheFactory implements AutoCloseable {
      *
      * @return false if the timeout elapsed first
      */
-    public boolean flushEvents(java.time.Duration timeout) {
+    public boolean flushEvents(Duration timeout) {
         EventDispatcher d;
         synchronized (lifecycle) {
             d = dispatcher;
@@ -251,6 +260,7 @@ public final class CacheFactory implements AutoCloseable {
         }
     }
 
+    /** True once {@link #close()} was called; a closed factory creates no caches. */
     public boolean isClosed() {
         return closed;
     }
@@ -274,12 +284,12 @@ public final class CacheFactory implements AutoCloseable {
     private void wheelCreated(ObservableConcurrentHashMap<?,?> map) {
         if (clock == null)
             return;
-        timed.addIfAbsent(map);
+        addTimed(map);
         publishTick();                      // before any deadline is compared with it
         if (config.timekeeper() == FactoryConfig.TimekeeperMode.THREAD) {
             synchronized (lifecycle) {
                 if (timekeeper == null && !closed) {
-                    Thread t = new Thread(this::timekeeperLoop, config.name() + "-timekeeper");
+                    var t = new Thread(this::timekeeperLoop, config.name() + "-timekeeper");
                     t.setDaemon(true);
                     timekeeper = t;
                     t.start();
@@ -288,18 +298,28 @@ public final class CacheFactory implements AutoCloseable {
         }
     }
 
+    /** Adds map to the timekeeper's work list once, by identity. */
+    private void addTimed(ObservableConcurrentHashMap<?,?> map) {
+        synchronized (timed) {
+            for (var m : timed)
+                if (m == map)
+                    return;
+            timed.add(map);
+        }
+    }
+
     private int publishTick() {
-        int t = ObservableConcurrentHashMap.tickAt(ticker.read(), origin);
+        var t = ObservableConcurrentHashMap.tickAt(ticker.read(), origin);
         if (clock.tick != t)
             clock.tick = t;
         return t;
     }
 
     private boolean pass() {
-        int t = publishTick();
-        boolean more = false;
+        var t = publishTick();
+        var more = false;
         if (t != lastCleanupTick || workLeft) {
-            for (ObservableConcurrentHashMap<?,?> m : timed) {   // round robin: one budget each
+            for (var m : timed) {   // round robin: one budget each
                 try {
                     more |= m.timekeeperDrain();
                 } catch (RuntimeException ex) {
@@ -313,7 +333,7 @@ public final class CacheFactory implements AutoCloseable {
     }
 
     private void timekeeperLoop() {
-        final long interval = config.clockInterval().toNanos();
+        final var interval = config.clockInterval().toNanos();
         while (!closed) {
             boolean more;
             try {

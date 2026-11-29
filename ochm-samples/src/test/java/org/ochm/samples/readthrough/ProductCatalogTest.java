@@ -36,7 +36,7 @@ class ProductCatalogTest {
 
     @Test
     void hitsDoNotReachTheDatabaseUntilTheTtlRunsOut() {
-        for (int i = 0; i < 100; i++)
+        for (var i = 0; i < 100; i++)
             assertEquals("Espresso machine", catalog.find("SKU-1").orElseThrow().name());
         assertEquals(1, catalog.loads());
         advanceAndSettle(clock, factory, Duration.ofMinutes(11));
@@ -47,10 +47,10 @@ class ProductCatalogTest {
     @Test
     void aStampedeLoadsOnce() throws Exception {
         dbLatencyMillis = 100;
-        CountDownLatch go = new CountDownLatch(1);
+        var go = new CountDownLatch(1);
         List<Thread> ts = new ArrayList<>();
-        for (int t = 0; t < 16; t++) {
-            Thread th = new Thread(() -> {
+        for (var t = 0; t < 16; t++) {
+            var th = new Thread(() -> {
                 try { go.await(); } catch (InterruptedException e) { return; }
                 assertTrue(catalog.find("SKU-1").isPresent());
             });
@@ -58,13 +58,13 @@ class ProductCatalogTest {
             th.start();
         }
         go.countDown();
-        for (Thread th : ts) th.join();
+        for (var th : ts) th.join();
         assertEquals(1, catalog.loads());
     }
 
     @Test
     void unknownSkusAreCachedBrieflyAndProbingDoesNotExtendThat() {
-        for (int i = 0; i < 10; i++) {
+        for (var i = 0; i < 10; i++) {
             assertTrue(catalog.find("SKU-404").isEmpty());
             advanceAndSettle(clock, factory, Duration.ofSeconds(5));    // probed every 5 s
         }

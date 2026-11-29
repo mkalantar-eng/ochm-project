@@ -43,13 +43,17 @@ public final class FactoryConfig {
         this.eventQueueCapacity = b.eventQueueCapacity;
     }
 
+    /** A builder with the defaults. */
     public static Builder builder() { return new Builder(); }
 
+    /** The default configuration: a timekeeper thread, caller fallback, default caches. */
     public static FactoryConfig defaults() { return new Builder().build(); }
 
-    /** Used in thread names. */
+    /** The factory's name, used in thread names (default {@code "cache-factory"}). */
     public String name() { return name; }
+    /** The time source of every cache of the factory (default {@link Ticker#system()}). */
     public Ticker ticker() { return ticker; }
+    /** How the factory keeps time for its caches (default {@link TimekeeperMode#THREAD}). */
     public TimekeeperMode timekeeper() { return timekeeper; }
     /** How often the timekeeper publishes the cached tick (default ~34 ms = tick/8, D9). */
     public Duration clockInterval() { return clockInterval; }
@@ -72,6 +76,7 @@ public final class FactoryConfig {
      */
     public int eventQueueCapacity() { return eventQueueCapacity; }
 
+    /** Builds a {@link FactoryConfig}; every setting has a default. Not thread-safe. */
     public static final class Builder {
         private String name = "cache-factory";
         private Ticker ticker = Ticker.system();
@@ -84,10 +89,18 @@ public final class FactoryConfig {
 
         private Builder() {}
 
+        /** See {@link FactoryConfig#name()}. */
         public Builder name(String name) { this.name = Objects.requireNonNull(name); return this; }
+        /** See {@link FactoryConfig#ticker()}; tests pass a manual one. */
         public Builder ticker(Ticker t) { this.ticker = Objects.requireNonNull(t); return this; }
+        /** See {@link FactoryConfig#timekeeper()}. */
         public Builder timekeeper(TimekeeperMode m) { this.timekeeper = Objects.requireNonNull(m); return this; }
 
+        /**
+         * See {@link FactoryConfig#clockInterval()}.
+         *
+         * @throws IllegalArgumentException unless {@code 0 < d <= } one tick (2<sup>28</sup> ns)
+         */
         public Builder clockInterval(Duration d) {
             if (d.isZero() || d.isNegative() || d.toNanos() > (1L << ObservableConcurrentHashMap.TICK_SHIFT))
                 throw new IllegalArgumentException("clockInterval must be in (0, one tick]: " + d);
@@ -95,13 +108,16 @@ public final class FactoryConfig {
             return this;
         }
 
+        /** See {@link FactoryConfig#callerFallback()}. */
         public Builder callerFallback(boolean on) { this.callerFallback = on; return this; }
 
+        /** See {@link FactoryConfig#defaultCacheConfig()}. */
         public Builder defaultCacheConfig(CacheConfig<?,?> c) {
             this.defaultCacheConfig = Objects.requireNonNull(c);
             return this;
         }
 
+        /** See {@link FactoryConfig#eventThreads()}; from 1 to 256. */
         public Builder eventThreads(int n) {
             if (n < 1 || n > 256)
                 throw new IllegalArgumentException("eventThreads must be in [1, 256]: " + n);
@@ -109,6 +125,7 @@ public final class FactoryConfig {
             return this;
         }
 
+        /** See {@link FactoryConfig#eventQueueCapacity()}; from 1 to 2<sup>30</sup>. */
         public Builder eventQueueCapacity(int n) {
             if (n < 1 || n > (1 << 30))
                 throw new IllegalArgumentException("eventQueueCapacity must be in [1, 2^30]: " + n);
@@ -116,6 +133,7 @@ public final class FactoryConfig {
             return this;
         }
 
+        /** A configuration with the settings made so far. */
         public FactoryConfig build() { return new FactoryConfig(this); }
     }
 }

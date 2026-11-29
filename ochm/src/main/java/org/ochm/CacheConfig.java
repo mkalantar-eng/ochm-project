@@ -45,17 +45,24 @@ public final class CacheConfig<K,V> {
         return new Builder<K,V>().build();
     }
 
+    /** The TTL of entries written without one, or {@link ExpiringMap#EXPIRY_NEVER}. */
     public Duration defaultTtl() { return defaultTtl; }
+    /** The expected number of entries, as for {@link ObservableConcurrentHashMap#ObservableConcurrentHashMap(int)}. */
     public int initialCapacity() { return initialCapacity; }
+    /** What {@code clear()} reports to listeners (decision D6). */
     public ClearEvents clearEvents() { return clearEvents; }
+    /** The delivery of listeners registered without one. */
     public Delivery defaultDelivery() { return defaultDelivery; }
+    /** The number of expiry wheel slots (a power of two). */
     public int wheelSlots() { return wheelSlots; }
+    /** Index nodes visited per maintenance run (design §5.3). */
     public int drainNodeBudget() { return drainNodeBudget; }
+    /** Time per maintenance run; zero means no time limit. */
     public Duration drainTimeBudget() { return drainTimeBudget; }
 
     /** A builder starting from this configuration. */
     public Builder<K,V> toBuilder() {
-        Builder<K,V> b = new Builder<>();
+        var b = new Builder<K,V>();
         b.defaultTtl = defaultTtl;
         b.initialCapacity = initialCapacity;
         b.clearEvents = clearEvents;
@@ -86,14 +93,15 @@ public final class CacheConfig<K,V> {
 
     @Override
     public String toString() {
-        return "CacheConfig{defaultTtl=" + (defaultTtl.equals(ObservableConcurrentHashMap.EXPIRY_NEVER) ? "never" : defaultTtl)
+        return "CacheConfig{defaultTtl=" + (defaultTtl.equals(ExpiringMap.EXPIRY_NEVER) ? "never" : defaultTtl)
             + ", initialCapacity=" + initialCapacity + ", clearEvents=" + clearEvents
             + ", defaultDelivery=" + defaultDelivery + ", wheelSlots=" + wheelSlots
             + ", drainNodeBudget=" + drainNodeBudget + ", drainTimeBudget=" + drainTimeBudget + "}";
     }
 
+    /** Builds a {@link CacheConfig}; every setting has a default. Not thread-safe. */
     public static final class Builder<K,V> {
-        private Duration defaultTtl = ObservableConcurrentHashMap.EXPIRY_NEVER;
+        private Duration defaultTtl = ExpiringMap.EXPIRY_NEVER;
         private int initialCapacity = 16;
         private ClearEvents clearEvents = ClearEvents.NONE;
         private Delivery defaultDelivery = Delivery.SYNC_AFTER_LOCK;
@@ -103,15 +111,20 @@ public final class CacheConfig<K,V> {
 
         private Builder() {}
 
-        /** A positive TTL, or {@link ObservableConcurrentHashMap#EXPIRY_NEVER} (the default). */
+        /**
+         * A positive TTL, or {@link ExpiringMap#EXPIRY_NEVER} (the default).
+         *
+         * @throws IllegalArgumentException for a zero or negative TTL, or {@link ExpiringMap#KEEP_TTL}
+         */
         public Builder<K,V> defaultTtl(Duration ttl) {
-            long code = ObservableConcurrentHashMap.ttlCode(ttl);
+            var code = ObservableConcurrentHashMap.ttlCode(ttl);
             if (code == ObservableConcurrentHashMap.TTL_EXPIRED || code == ObservableConcurrentHashMap.TTL_KEEP)
                 throw new IllegalArgumentException("default TTL must be positive or EXPIRY_NEVER: " + ttl);
             this.defaultTtl = ttl;
             return this;
         }
 
+        /** The expected number of entries (default 16); not negative. */
         public Builder<K,V> initialCapacity(int n) {
             if (n < 0) throw new IllegalArgumentException("initialCapacity < 0");
             this.initialCapacity = n;
@@ -152,6 +165,7 @@ public final class CacheConfig<K,V> {
             return this;
         }
 
+        /** A configuration with the settings made so far. */
         public CacheConfig<K,V> build() {
             return new CacheConfig<>(this);
         }

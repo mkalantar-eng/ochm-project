@@ -34,25 +34,25 @@ class FixedWindowRateLimiterTest {
 
     @Test
     void concurrentRequestsNeverExceedTheLimit() throws Exception {
-        FixedWindowRateLimiter l = new FixedWindowRateLimiter(1000, Duration.ofHours(1), clock);
-        AtomicInteger granted = new AtomicInteger();
+        var l = new FixedWindowRateLimiter(1000, Duration.ofHours(1), clock);
+        var granted = new AtomicInteger();
         List<Thread> ts = new ArrayList<>();
-        for (int t = 0; t < 8; t++) {
-            Thread th = new Thread(() -> {
-                for (int i = 0; i < 500; i++)
+        for (var t = 0; t < 8; t++) {
+            var th = new Thread(() -> {
+                for (var i = 0; i < 500; i++)
                     if (l.tryAcquire("shared-key")) granted.incrementAndGet();
             });
             ts.add(th);
             th.start();
         }
-        for (Thread th : ts) th.join();
+        for (var th : ts) th.join();
         assertEquals(1000, granted.get());          // 4000 attempts, exactly 1000 allowed
     }
 
     @Test
     void countersOfPastWindowsAreDroppedByTheMap() {
-        for (int window = 0; window < 50; window++) {
-            for (int c = 0; c < 100; c++)
+        for (var window = 0; window < 50; window++) {
+            for (var c = 0; c < 100; c++)
                 limiter.tryAcquire("client-" + c);
             clock.advance(Duration.ofMinutes(1));
         }

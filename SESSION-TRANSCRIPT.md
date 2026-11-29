@@ -1118,9 +1118,34 @@ Committed.
 
 ---
 
+## 46. Interface-first API, `var`, javadoc
+
+*"now review the overall code and try to Maximize interfaces usage over concrete classes. also Maximize var keyword usage whenever appropriate and finally update javadoc to reflect new design and new changes to CHM"*
+
+**Interfaces** (design §6.3, §10.13):
+- New `ExpiringMap<K,V> extends ObservableMap<K,V>` holds the TTL API, the constants `EXPIRY_NEVER`/`KEEP_TTL` and `mappingCount`. `ObservableConcurrentHashMap` implements it; `Cache` extends it, so its repeated declarations are gone.
+- Code outside the class now uses interfaces for fields, parameters, returns and locals wherever no class-only method is needed. The class stays for constructors, parallel bulk operations and package-private test hooks.
+
+**Defect found by the review:** `CacheFactory`'s timekeeper list compared caches with `equals`. Maps are equal by content, so an empty cache could be left off the list or removed in another cache's place, and the timekeeper then never drained it. Fixed with identity. New test `timekeeperServesEqualCachesSeparately`, which fails with `equals`.
+
+**`var`** in all modules except the JDK-derived core file:
+- loops and try-with-resources;
+- 259 locals that a javac Tree-API tool (`VarFinder`, in the scratchpad, not committed) proved to have the same declared and initializer type. Poly expressions were excluded.
+
+**Javadoc:**
+- new class description: what the fork adds, its cost, and its differences from the JDK map;
+- two orphaned comments fixed; `size`/`isEmpty`/`mappingCount`/`clear` updated;
+- all public members documented; doclint clean. README gained an "API at a glance" section.
+
+**Checks:** 87 unit, 19 sample and 4 stress tests pass. Quick `Ttl.getHit` unchanged: ocm 23.1, ocmCache 94.6 ops/µs (higher is better).
+
+Committed on request (*"update session transacript and commit everything"*), with this transcript. Not pushed.
+
+---
+
 ## Appendix: open items at the end of the session
 
-- Everything through §45 is committed. Local `master` is rewritten without the session log; `origin/master` (old 8879cf3) needs a force push.
+- Everything through §46 is committed. The rewritten history (without the session log) was force-pushed by the user: `origin/master` is at 233f44b; §46 is not pushed yet.
 - Decision pending from the user: `TimedNode` (c).
 - Through §42:
   - steps 1–2 (§37);

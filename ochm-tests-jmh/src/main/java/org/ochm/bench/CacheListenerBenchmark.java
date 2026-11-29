@@ -55,16 +55,16 @@ public class CacheListenerBenchmark {
     public void setup() {
         cache = CacheAdapters.forListener(variant, size * 2, events);
         keys = new Integer[size * 2];
-        for (int i = 0; i < keys.length; i++)
+        for (var i = 0; i < keys.length; i++)
             keys[i] = i + 1_000_000;
-        for (int i = 0; i < size; i++)
+        for (var i = 0; i < size; i++)
             cache.put(keys[i], keys[i]);
     }
 
     @TearDown(Level.Trial)
     public void tearDown() {
         cache.close();
-        String r = cache.eventReport();
+        var r = cache.eventReport();
         if (!r.isEmpty())
             System.out.println("[" + variant + "] " + r);
     }
@@ -76,9 +76,9 @@ public class CacheListenerBenchmark {
 
         @Setup(Level.Trial)
         public void setup(CacheListenerBenchmark b) {
-            SplittableRandom r = new SplittableRandom(Thread.currentThread().threadId() * 31 + 7);
+            var r = new SplittableRandom(Thread.currentThread().threadId() * 31 + 7);
             idx = new int[IDX];
-            for (int j = 0; j < IDX; j++)
+            for (var j = 0; j < IDX; j++)
                 idx[j] = r.nextInt(b.size);
         }
 
@@ -88,7 +88,7 @@ public class CacheListenerBenchmark {
     /** Insert + delete of an absent key: two events (Caffeine: one). */
     @Benchmark
     public void putRemove(Cursor c) {
-        Integer k = keys[size + c.next()];
+        var k = keys[size + c.next()];
         cache.put(k, k);
         cache.remove(k);
     }
@@ -96,7 +96,7 @@ public class CacheListenerBenchmark {
     @Benchmark
     @Threads(4)
     public void putRemove_4t(Cursor c) {
-        Integer k = keys[size + c.next()];
+        var k = keys[size + c.next()];
         cache.put(k, k);
         cache.remove(k);
     }
@@ -108,7 +108,7 @@ public class CacheListenerBenchmark {
     @Benchmark
     @Threads(4)
     public void putUpdate_4t(Cursor c) {
-        Integer k = keys[c.next()];
+        var k = keys[c.next()];
         cache.put(k, Integer.valueOf(c.i + 2_000_000));   // > 127: a new Integer
     }
 }

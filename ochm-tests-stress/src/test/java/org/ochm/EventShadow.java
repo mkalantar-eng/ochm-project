@@ -2,6 +2,7 @@ package org.ochm;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.LongAdder;
 
@@ -17,7 +18,7 @@ final class EventShadow implements MapListener<Integer, Integer> {
     final String name;
     final boolean ordered;                      // check transitions (per-key order guaranteed)
     final Map<Integer, Integer> shadow = new ConcurrentHashMap<>();
-    final ConcurrentLinkedQueue<String> errors = new ConcurrentLinkedQueue<>();
+    final Queue<String> errors = new ConcurrentLinkedQueue<>();
     final LongAdder events = new LongAdder(), expired = new LongAdder(), rejected = new LongAdder();
 
     EventShadow(String name, boolean ordered) {
@@ -28,7 +29,7 @@ final class EventShadow implements MapListener<Integer, Integer> {
     @Override public void entryInserted(MapEvent<Integer, Integer> e) {
         events.increment();
         if (!ordered) return;
-        Integer prev = shadow.putIfAbsent(e.getKey(), e.getNewValue());
+        var prev = shadow.putIfAbsent(e.getKey(), e.getNewValue());
         if (prev != null) error("INSERT of present key " + e.getKey() + " (shadow " + prev + ")");
     }
 

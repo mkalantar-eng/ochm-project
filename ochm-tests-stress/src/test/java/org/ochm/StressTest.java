@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.SplittableRandom;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -80,7 +81,7 @@ class StressTest {
     }
 
     static final class Errors {
-        final ConcurrentLinkedQueue<String> list = new ConcurrentLinkedQueue<>();
+        final Queue<String> list = new ConcurrentLinkedQueue<>();
         final LongAdder count = new LongAdder();
         void add(String s) { count.increment(); if (list.size() < 20) list.add(s); }
         void assertNone(String context) {
@@ -89,12 +90,12 @@ class StressTest {
     }
 
     static Duration randomTtl(SplittableRandom r) {
-        return r.nextInt(5) == 0 ? ObservableConcurrentHashMap.EXPIRY_NEVER
+        return r.nextInt(5) == 0 ? ExpiringMap.EXPIRY_NEVER
                                  : Duration.ofMillis(50 + r.nextInt(1450));
     }
 
     static long ttlNanos(Duration d) {
-        return d.equals(ObservableConcurrentHashMap.EXPIRY_NEVER) ? NEVER : d.toNanos();
+        return d.equals(ExpiringMap.EXPIRY_NEVER) ? NEVER : d.toNanos();
     }
 
     /** One worker's randomized operations on its own keys, checked against its model. */
@@ -125,55 +126,55 @@ class StressTest {
         }
 
         void step() {
-            int k = base + r.nextInt(OWNED_KEYS);
-            M m = model.get(k);
-            long qs = System.nanoTime();
+            var k = base + r.nextInt(OWNED_KEYS);
+            var m = model.get(k);
+            var qs = System.nanoTime();
             M after;
             switch (r.nextInt(13)) {
                 case 0, 1, 2 -> {                                   // get
-                    Integer o = c.get(k);
+                    var o = c.get(k);
                     after = check("get", k, o, m, classify(m, qs, System.nanoTime(), lag), err);
                 }
                 case 3 -> {                                         // put, default TTL
-                    int v = fresh();
-                    Integer o = c.put(k, v);
-                    long qe = System.nanoTime();
+                    var v = fresh();
+                    var o = c.put(k, v);
+                    var qe = System.nanoTime();
                     check("put", k, o, m, classify(m, qs, qe, lag), err);
                     after = new M(v, qs, qe, DEFAULT_TTL);
                 }
                 case 4 -> {                                         // put with a TTL
-                    int v = fresh();
-                    Duration ttl = randomTtl(r);
-                    Integer o = c.put(k, v, ttl);
-                    long qe = System.nanoTime();
+                    var v = fresh();
+                    var ttl = randomTtl(r);
+                    var o = c.put(k, v, ttl);
+                    var qe = System.nanoTime();
                     check("put(ttl)", k, o, m, classify(m, qs, qe, lag), err);
                     after = new M(v, qs, qe, ttlNanos(ttl));
                 }
                 case 5 -> {                                         // putIfAbsent
-                    int v = fresh();
-                    Integer o = c.putIfAbsent(k, v);
-                    long qe = System.nanoTime();
-                    M prior = check("putIfAbsent", k, o, m, classify(m, qs, qe, lag), err);
+                    var v = fresh();
+                    var o = c.putIfAbsent(k, v);
+                    var qe = System.nanoTime();
+                    var prior = check("putIfAbsent", k, o, m, classify(m, qs, qe, lag), err);
                     after = (o == null) ? new M(v, qs, qe, DEFAULT_TTL) : prior;
                 }
                 case 6 -> {                                         // remove
-                    Integer o = c.remove(k);
+                    var o = c.remove(k);
                     check("remove", k, o, m, classify(m, qs, System.nanoTime(), lag), err);
                     after = null;
                 }
                 case 7 -> {                                         // replace
-                    int v = fresh();
-                    Integer o = c.replace(k, v);
-                    long qe = System.nanoTime();
+                    var v = fresh();
+                    var o = c.replace(k, v);
+                    var qe = System.nanoTime();
                     check("replace", k, o, m, classify(m, qs, qe, lag), err);
                     after = (o == null) ? null : new M(v, qs, qe, DEFAULT_TTL);
                 }
                 case 8 -> {                                         // replace(k, expected, new)
-                    int v = fresh();
+                    var v = fresh();
                     int expected = m != null ? m.v : fresh();
-                    boolean ok = c.replace(k, expected, v);
-                    long qe = System.nanoTime();
-                    Seen s = classify(m, qs, qe, lag);
+                    var ok = c.replace(k, expected, v);
+                    var qe = System.nanoTime();
+                    var s = classify(m, qs, qe, lag);
                     if (ok) {
                         if (s == Seen.ABSENT || s == Seen.EXPIRED) err.add("replace3 " + k + ": succeeded on " + s);
                         after = new M(v, qs, qe, DEFAULT_TTL);
@@ -183,23 +184,23 @@ class StressTest {
                     }
                 }
                 case 9 -> {                                         // compute
-                    int v = fresh();
-                    boolean delete = r.nextInt(4) == 0;
-                    Integer[] seen = new Integer[1];
+                    var v = fresh();
+                    var delete = r.nextInt(4) == 0;
+                    var seen = new Integer[1];
                     int[] calls = {0};
-                    Integer res = c.compute(k, (kk, old) -> { calls[0]++; seen[0] = old; return delete ? null : v; });
-                    long qe = System.nanoTime();
+                    var res = c.compute(k, (kk, old) -> { calls[0]++; seen[0] = old; return delete ? null : v; });
+                    var qe = System.nanoTime();
                     if (calls[0] != 1) err.add("compute " + k + ": function called " + calls[0] + " times");
                     check("compute(old)", k, seen[0], m, classify(m, qs, qe, lag), err);
                     if (delete ? res != null : res == null || res != v) err.add("compute " + k + ": returned " + res);
                     after = delete ? null : new M(v, qs, qe, DEFAULT_TTL);
                 }
                 case 10 -> {                                        // computeIfAbsent
-                    int v = fresh();
+                    var v = fresh();
                     boolean[] called = {false};
-                    Integer res = c.computeIfAbsent(k, kk -> { called[0] = true; return v; });
-                    long qe = System.nanoTime();
-                    Seen s = classify(m, qs, qe, lag);
+                    var res = c.computeIfAbsent(k, kk -> { called[0] = true; return v; });
+                    var qe = System.nanoTime();
+                    var s = classify(m, qs, qe, lag);
                     if (called[0]) {
                         check("computeIfAbsent(absent)", k, null, m, s, err);
                         if (res == null || res != v) err.add("computeIfAbsent " + k + ": returned " + res);
@@ -209,14 +210,14 @@ class StressTest {
                     }
                 }
                 case 11 -> {                                        // merge: old + v, or v if absent
-                    int v = fresh();
-                    Integer res = c.merge(k, v, Integer::sum);
-                    long qe = System.nanoTime();
-                    Seen s = classify(m, qs, qe, lag);
+                    var v = fresh();
+                    var res = c.merge(k, v, Integer::sum);
+                    var qe = System.nanoTime();
+                    var s = classify(m, qs, qe, lag);
                     if (res == null) { err.add("merge " + k + ": returned null"); after = null; }
                     else {
-                        boolean wasPresent = m != null && res == m.v + v;
-                        boolean wasAbsent = res == v;
+                        var wasPresent = m != null && res == m.v + v;
+                        var wasAbsent = res == v;
                         if (!wasPresent && !wasAbsent) err.add("merge " + k + ": returned " + res + ", model " + m + " + " + v);
                         else if (wasAbsent && !wasPresent) check("merge(absent)", k, null, m, s, err);
                         else if (wasPresent && !wasAbsent && (s == Seen.ABSENT || s == Seen.EXPIRED))
@@ -225,10 +226,10 @@ class StressTest {
                     }
                 }
                 default -> {                                        // setTtl
-                    Duration ttl = randomTtl(r);
-                    boolean ok = c.setTtl(k, ttl);
-                    long qe = System.nanoTime();
-                    Seen s = classify(m, qs, qe, lag);
+                    var ttl = randomTtl(r);
+                    var ok = c.setTtl(k, ttl);
+                    var qe = System.nanoTime();
+                    var s = classify(m, qs, qe, lag);
                     if (ok) {
                         if (s == Seen.ABSENT || s == Seen.EXPIRED) err.add("setTtl " + k + ": succeeded on " + s);
                         after = m == null ? null : new M(m.v, qs, qe, ttlNanos(ttl));
@@ -245,11 +246,11 @@ class StressTest {
     /** Unchecked random writes to a few shared keys: contention, and events from many threads. */
     static Runnable sharedWriter(Cache<Integer, Integer> c, AtomicBoolean stop, Errors err, long seed, LongAdder ops) {
         return () -> {
-            SplittableRandom r = new SplittableRandom(seed);
+            var r = new SplittableRandom(seed);
             try {
                 while (!stop.get()) {
-                    int k = r.nextInt(SHARED_KEYS);
-                    int v = r.nextInt(Integer.MAX_VALUE) | 1;
+                    var k = r.nextInt(SHARED_KEYS);
+                    var v = r.nextInt(Integer.MAX_VALUE) | 1;
                     switch (r.nextInt(6)) {
                         case 0 -> c.put(k, v);
                         case 1 -> c.put(k, v, randomTtl(r));
@@ -280,8 +281,8 @@ class StressTest {
     }
 
     void modelChecked(FactoryConfig.TimekeeperMode mode, long lag) throws Exception {
-        long end = System.nanoTime() + Duration.ofSeconds(SECONDS).toNanos();
-        int round = 0;
+        var end = System.nanoTime() + Duration.ofSeconds(SECONDS).toNanos();
+        var round = 0;
         long totalOps = 0;
         while (System.nanoTime() < end || round == 0) {
             totalOps += modelRound(mode, lag, round++, Math.min(Duration.ofSeconds(4).toNanos(),
@@ -292,35 +293,35 @@ class StressTest {
 
     /** One round on a fresh cache (initial capacity 16, so it resizes while loaded). */
     long modelRound(FactoryConfig.TimekeeperMode mode, long lag, int round, long nanos) throws Exception {
-        Errors err = new Errors();
-        try (CacheFactory f = CacheFactory.create(FactoryConfig.builder().name("stress-" + round)
+        var err = new Errors();
+        try (var f = CacheFactory.create(FactoryConfig.builder().name("stress-" + round)
                 .timekeeper(mode).eventQueueCapacity(1 << 18).build())) {
             Cache<Integer, Integer> c = f.getCache("c", CacheConfig.<Integer, Integer>builder()
                 .defaultTtl(Duration.ofNanos(DEFAULT_TTL)).initialCapacity(16).build());
-            EventShadow underLock = new EventShadow("underLock", true);
-            EventShadow async = new EventShadow("async", true);
-            EventShadow afterLock = new EventShadow("afterLock", false);   // no cross-thread per-key order
+            var underLock = new EventShadow("underLock", true);
+            var async = new EventShadow("async", true);
+            var afterLock = new EventShadow("afterLock", false);   // no cross-thread per-key order
             c.addMapListener(underLock, false, Delivery.SYNC_UNDER_LOCK);
             c.addMapListener(async, false, Delivery.ASYNC);
             c.addMapListener(afterLock, false, Delivery.SYNC_AFTER_LOCK);
 
-            AtomicBoolean stop = new AtomicBoolean();
+            var stop = new AtomicBoolean();
             List<Owner> owners = new ArrayList<>();
             List<Thread> threads = new ArrayList<>();
-            LongAdder sharedOps = new LongAdder();
-            int ownerCount = Math.max(2, THREADS * 3 / 4);
-            for (int i = 0; i < THREADS; i++) {
-                long seed = System.nanoTime() ^ ((long) round << 32) ^ i;
+            var sharedOps = new LongAdder();
+            var ownerCount = Math.max(2, THREADS * 3 / 4);
+            for (var i = 0; i < THREADS; i++) {
+                var seed = System.nanoTime() ^ ((long) round << 32) ^ i;
                 Runnable w;
-                if (i < ownerCount) { Owner o = new Owner(c, i, lag, stop, err, seed); owners.add(o); w = o; }
+                if (i < ownerCount) { var o = new Owner(c, i, lag, stop, err, seed); owners.add(o); w = o; }
                 else w = sharedWriter(c, stop, err, seed, sharedOps);
-                Thread t = new Thread(w, "stress-" + i);
+                var t = new Thread(w, "stress-" + i);
                 threads.add(t);
                 t.start();
             }
             Thread.sleep(nanos / 1_000_000);
             stop.set(true);
-            for (Thread t : threads) t.join();
+            for (var t : threads) t.join();
             err.assertNone(mode + " round " + round + " (during)");
 
             // quiesce: let every timed entry expire, remove it, deliver all events
@@ -330,10 +331,10 @@ class StressTest {
 
             Map<Integer, Integer> actual = new HashMap<>(c);
             // models: only never-expiring entries remain
-            for (Owner o : owners)
-                for (int i = 0; i < OWNED_KEYS; i++) {
-                    int k = o.base + i;
-                    M m = o.model.get(k);
+            for (var o : owners)
+                for (var i = 0; i < OWNED_KEYS; i++) {
+                    var k = o.base + i;
+                    var m = o.model.get(k);
                     Integer expect = (m != null && m.ttl < 0) ? m.v : null;
                     if (!java.util.Objects.equals(expect, actual.get(k)))
                         err.add("final " + k + ": expected " + expect + ", got " + actual.get(k) + " (model " + m + ")");
@@ -349,8 +350,8 @@ class StressTest {
             assertEquals(underLock.events.sum(), afterLock.events.sum(), "same events, after-lock");
             assertEquals(underLock.expired.sum(), c.expiryStats().expiredCount(), "EXPIRED deletes = expiredCount");
 
-            long ops = sharedOps.sum();
-            for (Owner o : owners) ops += o.ops;
+            var ops = sharedOps.sum();
+            for (var o : owners) ops += o.ops;
             return ops;
         }
     }
@@ -361,19 +362,20 @@ class StressTest {
      */
     @Test
     void clearRacingWritersKeepsEventsConsistent() throws Exception {
-        Errors err = new Errors();
-        try (CacheFactory f = CacheFactory.create(FactoryConfig.builder().name("stress-clear")
+        var err = new Errors();
+        try (var f = CacheFactory.create(FactoryConfig.builder().name("stress-clear")
                 .eventQueueCapacity(1 << 18).build())) {
             Cache<Integer, Integer> c = f.getCache("c", CacheConfig.<Integer, Integer>builder()
                 .defaultTtl(Duration.ofNanos(DEFAULT_TTL)).clearEvents(ClearEvents.PER_ENTRY).build());
-            EventShadow underLock = new EventShadow("underLock", true), async = new EventShadow("async", true);
+            var underLock = new EventShadow("underLock", true);
+            var async = new EventShadow("async", true);
             c.addMapListener(underLock, false, Delivery.SYNC_UNDER_LOCK);
             c.addMapListener(async, false, Delivery.ASYNC);
-            AtomicBoolean stop = new AtomicBoolean();
-            LongAdder ops = new LongAdder();
-            AtomicLong clears = new AtomicLong();
+            var stop = new AtomicBoolean();
+            var ops = new LongAdder();
+            var clears = new AtomicLong();
             List<Thread> threads = new ArrayList<>();
-            for (int i = 0; i < THREADS - 1; i++)
+            for (var i = 0; i < THREADS - 1; i++)
                 threads.add(new Thread(sharedWriter(c, stop, err, System.nanoTime() + i, ops)));
             threads.add(new Thread(() -> {
                 while (!stop.get()) {
@@ -385,7 +387,7 @@ class StressTest {
             threads.forEach(Thread::start);
             Thread.sleep(Duration.ofSeconds(SECONDS).toMillis());
             stop.set(true);
-            for (Thread t : threads) t.join();
+            for (var t : threads) t.join();
             err.assertNone("clear race");
             Thread.sleep(1500 + 2 * TICK / 1_000_000 + 100);
             while (c.expireNow() > 0) { }
@@ -409,18 +411,18 @@ class StressTest {
      */
     @Test
     void removeChurnWithLongTtlKeepsTheIndexBounded() throws Exception {
-        ObservableConcurrentHashMap<Integer, Integer> m = new ObservableConcurrentHashMap<>(16, Duration.ofHours(1));
-        int live = 10_000;
-        for (int i = 0; i < live; i++) m.put(i, i);
-        AtomicBoolean stop = new AtomicBoolean();
-        AtomicReference<Throwable> failure = new AtomicReference<>();
-        LongAdder ops = new LongAdder();
+        var m = new ObservableConcurrentHashMap<Integer, Integer>(16, Duration.ofHours(1));
+        var live = 10_000;
+        for (var i = 0; i < live; i++) m.put(i, i);
+        var stop = new AtomicBoolean();
+        var failure = new AtomicReference<Throwable>();
+        var ops = new LongAdder();
         List<Thread> threads = new ArrayList<>();
-        for (int t = 0; t < THREADS; t++) {
-            final long seed = System.nanoTime() + t;
+        for (var t = 0; t < THREADS; t++) {
+            final var seed = System.nanoTime() + t;
             threads.add(new Thread(() -> {
                 try {
-                    SplittableRandom r = new SplittableRandom(seed);
+                    var r = new SplittableRandom(seed);
                     long n = 0;
                     while (!stop.get()) {
                         Integer k = live + r.nextInt(1 << 20);
@@ -439,14 +441,14 @@ class StressTest {
         // it grows with the removal rate; without back-pressure the intake does. Both must stay
         // within a constant of the live count: sweeps start at 2 x live + slack and outpace the
         // inflow 2:1, and each intake stripe is drained once it holds INTAKE_BACKLOG nodes.
-        long indexBound = 4L * (2L * live + 2L * ObservableConcurrentHashMap.WHEEL_SLOTS);
-        long intakeBound = 4L * 64 * ObservableConcurrentHashMap.INTAKE_BACKLOG;
-        boolean trace = Boolean.getBoolean("stress.trace");
+        var indexBound = 4L * (2L * live + 2L * ObservableConcurrentHashMap.WHEEL_SLOTS);
+        var intakeBound = 4L * 64 * ObservableConcurrentHashMap.INTAKE_BACKLOG;
+        var trace = Boolean.getBoolean("stress.trace");
         long samples = Math.max(6, SECONDS * 2), maxIndexed = 0, maxIntake = 0, prevOps = 0;
-        for (int s = 0; s < samples && !stop.get(); s++) {
+        for (var s = 0; s < samples && !stop.get(); s++) {
             Thread.sleep(500);
-            long[] st = m.indexStats();
-            long now = ops.sum();
+            var st = m.indexStats();
+            var now = ops.sum();
             maxIndexed = Math.max(maxIndexed, st[0]);
             maxIntake = Math.max(maxIntake, st[2]);
             if (trace)
@@ -455,19 +457,19 @@ class StressTest {
             prevOps = now;
             if (st[0] > indexBound || st[2] > intakeBound) {
                 stop.set(true);
-                for (Thread t : threads) t.join();
+                for (var t : threads) t.join();
                 fail("sample " + s + ": index " + st[0] + " (bound " + indexBound + "), intake "
                      + st[2] + " (bound " + intakeBound + ")");
             }
         }
         stop.set(true);
-        for (Thread t : threads) t.join();
+        for (var t : threads) t.join();
         if (failure.get() != null)
             throw new AssertionError("writer failed", failure.get());
         System.out.printf("removeChurn: %,d put+remove, index peak %,d (bound %,d), intake peak %,d (bound %,d)%n",
                           ops.sum(), maxIndexed, indexBound, maxIntake, intakeBound);
         m.expireNow();
-        long after = m.indexStats()[0];
+        var after = m.indexStats()[0];
         assertTrue(after <= 2L * m.size() + ObservableConcurrentHashMap.WHEEL_SLOTS + 4096,
             "index after a full drain: " + after + " for " + m.size() + " entries");
         assertEquals(live, m.size());

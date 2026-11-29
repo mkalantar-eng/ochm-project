@@ -34,7 +34,7 @@ class IdempotentConsumerTest {
 
     @Test
     void redeliveriesAreSkipped() {
-        Payment p = new Payment("pay-1", 1999);
+        var p = new Payment("pay-1", 1999);
         assertTrue(consumer.onMessage("msg-1", p));
         assertFalse(consumer.onMessage("msg-1", p));
         assertFalse(consumer.onMessage("msg-1", p));
@@ -44,19 +44,19 @@ class IdempotentConsumerTest {
 
     @Test
     void concurrentDuplicatesAreProcessedOnce() throws Exception {
-        CountDownLatch go = new CountDownLatch(1);
+        var go = new CountDownLatch(1);
         List<Thread> ts = new ArrayList<>();
-        for (int t = 0; t < 8; t++) {
-            Thread th = new Thread(() -> {
+        for (var t = 0; t < 8; t++) {
+            var th = new Thread(() -> {
                 try { go.await(); } catch (InterruptedException e) { return; }
-                for (int m = 0; m < 1000; m++)
+                for (var m = 0; m < 1000; m++)
                     consumer.onMessage("msg-" + m, new Payment("pay-" + m, m));
             });
             ts.add(th);
             th.start();
         }
         go.countDown();
-        for (Thread th : ts) th.join();
+        for (var th : ts) th.join();
         assertEquals(1000, booked.size());
         assertEquals(1000, consumer.processed());
         assertEquals(7000, consumer.duplicates());
@@ -64,7 +64,7 @@ class IdempotentConsumerTest {
 
     @Test
     void aFailedAttemptDoesNotBlockTheRetry() {
-        Payment p = new Payment("pay-2", 500);
+        var p = new Payment("pay-2", 500);
         ledgerDown.set(true);
         assertThrows(IllegalStateException.class, () -> consumer.onMessage("msg-2", p));
         ledgerDown.set(false);
@@ -74,7 +74,7 @@ class IdempotentConsumerTest {
 
     @Test
     void idsAreForgottenAfterTheWindow() {
-        Payment p = new Payment("pay-3", 700);
+        var p = new Payment("pay-3", 700);
         consumer.onMessage("msg-3", p);
         advanceAndSettle(clock, factory, Duration.ofMinutes(10));
         assertFalse(consumer.onMessage("msg-3", p), "inside the window");

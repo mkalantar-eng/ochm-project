@@ -482,6 +482,19 @@ Duration getTtl(K k) / boolean setTtl(K k, Duration ttl);   // optional: adjust 
 
 Recommended: the default policy plus the optional `ExpiryPolicy` hook, which `compute*`/`merge` need anyway because they have no TTL parameter.
 
+### 6.3 Types to program against (added 2026-11-29)
+
+The public API is a chain of interfaces, so callers need not name the implementation class:
+
+| Type | Adds | Implemented by |
+|---|---|---|
+| `java.util.concurrent.ConcurrentMap` | the map itself | everything below |
+| `ObservableMap` | listener registration, `ClearEvents` (§7) | `ObservableConcurrentHashMap` |
+| `ExpiringMap` | the TTL operations, `EXPIRY_NEVER`/`KEEP_TTL`, `expireNow`, `nextExpiryDelay`, `expiryStats`, `mappingCount` (§6.1) | `ObservableConcurrentHashMap` |
+| `Cache` | name, factory, configuration, `stats()` (§11) | factory-owned caches (`CacheImpl`, package-private) |
+
+`ExpiringMap` extends `ObservableMap`, because every expiry is reported as an event. The concrete class is needed only for its constructors and for the JDK-specific bulk operations (`forEach`/`search`/`reduce` with a parallelism threshold, `keySet(V)`), which no interface declares. The constants also stay reachable as `ObservableConcurrentHashMap.EXPIRY_NEVER`, since a class inherits its interfaces' constants.
+
 ---
 
 ## 7. Events
@@ -1068,6 +1081,32 @@ Each fix, undone on its own, fails the test within 1 s.
 **Long stress run** (600 s per test, 2 440 s in total): about 4.1 billion model-checked operations in each model test (98 rounds), 5.75 billion operations with 169 k clears, and 6.0 billion put+remove with an index peak of 10 002 (live 10 000) and an intake peak of 124 K. All passed.
 
 **Cost of the fixes** (rerun, ops/µs, higher is better): `Ttl.putRemove` per-entry 5.08 → 7.08 for the standalone map (sweeps now finish), other write rows unchanged within error, churn within run-to-run noise. 86 unit tests, 19 sample tests, 4 stress tests.
+
+### 10.13 Interface-first API, `var`, javadoc review (2026-11-29)
+
+**Interfaces.**
+- New `ExpiringMap` (§6.3) declares the TTL API that was on the class and repeated in `Cache`. `Cache` now extends it and adds only its own members.
+- Fields, parameters and return types now use interfaces wherever no class-only method is needed. Examples: `ConcurrentMap`, `List` and `Queue` fields in `CacheFactory`, `ListenerSupport`, `OrderStore` and the stress test; `ExpiringMap` in the rate limiter, the benchmark adapter (which no longer casts a `Cache` to the class) and the tests.
+- The class stays where its constructors, bulk operations or package-private test hooks are needed.
+- The benchmark adapter's interface calls are monomorphic: `Ttl.getHit` is unchanged (ocm 23.1, ocmCache 94.6 ops/µs, higher is better).
+
+**Defect found by the review:** the factory's timekeeper work list (a `CopyOnWriteArrayList` of caches) used `addIfAbsent` and `remove`, which compare with `equals`. Maps are equal when their contents are, so:
+- a cache whose index was created while it equalled a listed cache (for example, both empty) never joined the list;
+- destroying a cache could remove a different, equal one.
+
+The timekeeper then never drained those caches; their entries expired only through the caller fallback. Fixed: the list is held by identity (`addTimed` under the list's lock; `removeIf(m -> m == c)`). `timekeeperServesEqualCachesSeparately` fails with `equals` and passes with identity. 87 unit tests.
+
+**`var`.**
+- Applied to local variables in every module except `ObservableConcurrentHashMap`. That file is mostly unmodified JDK code, kept comparable with upstream, and our additions follow its style.
+- Enhanced-for variables, int loop counters and try-with-resources became `var`.
+- Other locals became `var` only where javac's Tree API showed that the declared type is exactly the static type of the initializer (259 declarations). This excludes diamond `new`, generic-method calls, conditionals, switch expressions and lambdas, whose types may come from the declaration.
+- A local declared as an interface but initialized with a concrete object keeps the interface.
+
+**Javadoc.**
+- The class description now starts with what the fork adds (expiry, events, cost, differences from `ConcurrentHashMap`), then keeps the JDK's text.
+- Two orphaned comments fixed (the `Ticker` constructor, `expiryStats`).
+- `size`, `isEmpty`, `mappingCount` and `clear` document expiry and clear events.
+- Every public member of the library is now documented; `javadoc -Xdoclint:all` reports no errors.
 
 ## 11. `CacheFactory`: several independent caches in one application
 

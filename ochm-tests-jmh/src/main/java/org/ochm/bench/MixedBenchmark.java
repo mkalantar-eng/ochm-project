@@ -68,7 +68,7 @@ public class MixedBenchmark {
     }
 
     private Integer write(Cursor c) {
-        Integer k = keys[c.next()];
+        var k = keys[c.next()];
         map.remove(k);
         return map.put(k, k);
     }

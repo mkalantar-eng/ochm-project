@@ -38,9 +38,9 @@ public final class CacheCompareRunner {
     static final List<String> COLUMNS = List.of("jdk", "ocm", "ocmCache", "caffeine", "coherence");
 
     public static void main(String[] args) throws Exception {
-        boolean quick = false;
+        var quick = false;
         List<String> jmhArgs = new ArrayList<>();
-        for (String a : args) {
+        for (var a : args) {
             if (a.equals("--quick")) quick = true;
             else jmhArgs.add(a);
         }
@@ -52,12 +52,12 @@ public final class CacheCompareRunner {
             System.exit(1);
             return;
         }
-        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-        Path outDir = Path.of("target", "jmh-results");
+        var stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
+        var outDir = Path.of("target", "jmh-results");
         Files.createDirectories(outDir);
-        Path json = outDir.resolve("caches-" + stamp + ".json");
+        var json = outDir.resolve("caches-" + stamp + ".json");
 
-        ChainedOptionsBuilder b = new OptionsBuilder().parent(cli);
+        var b = new OptionsBuilder().parent(cli);
         if (cli.getIncludes().isEmpty())
             b.include(CacheCompareRunner.class.getPackageName() + "\\.Cache.*Benchmark");
         List<String> jvm = new ArrayList<>(Arrays.asList(CompareRunner.EXPORTS));
@@ -72,35 +72,35 @@ public final class CacheCompareRunner {
         if (!cli.getTimeout().hasValue()) b.timeout(TimeValue.minutes(5));
         b.result(json.toString()).resultFormat(ResultFormatType.JSON);
 
-        Collection<RunResult> results = new Runner(b.build()).run();
+        var results = new Runner(b.build()).run();
 
         // row key -> column -> result
         Map<String, Map<String, Result<?>>> rows = new TreeMap<>();
-        for (RunResult r : results) {
-            BenchmarkParams p = r.getParams();
-            String bench = p.getBenchmark().substring(p.getBenchmark().lastIndexOf('.', p.getBenchmark().lastIndexOf('.') - 1) + 1)
+        for (var r : results) {
+            var p = r.getParams();
+            var bench = p.getBenchmark().substring(p.getBenchmark().lastIndexOf('.', p.getBenchmark().lastIndexOf('.') - 1) + 1)
                 .replace("Cache", "").replace("Benchmark", "");
-            String variant = p.getParam("variant");
+            var variant = p.getParam("variant");
             String impl = CacheAdapters.impl(variant), mode = CacheAdapters.mode(variant);
-            String key = String.format(Locale.ROOT, "%-32s %-10s %2d", bench, mode, p.getThreads());
+            var key = String.format(Locale.ROOT, "%-32s %-10s %2d", bench, mode, p.getThreads());
             rows.computeIfAbsent(key, k -> new LinkedHashMap<>()).put(impl, r.getPrimaryResult());
         }
 
-        StringBuilder out = new StringBuilder();
+        var out = new StringBuilder();
         out.append("==== Cache comparison  (JVM: ")
            .append(System.getProperty("java.runtime.version")).append(", CPUs: ")
            .append(Runtime.getRuntime().availableProcessors()).append(") ====\n");
         out.append("Legend: ops/us, HIGHER is better; ± = 99.9% error; (x) = ratio to ours (ocm, or ocmCache"
                    + " where the row has no ocm): > 1.00 = faster than ours, < 1.00 = slower\n");
         out.append(String.format(Locale.ROOT, "%-32s %-10s %2s", "benchmark", "mode", "t"));
-        for (String c : COLUMNS) out.append(String.format(Locale.ROOT, " %22s", c));
+        for (var c : COLUMNS) out.append(String.format(Locale.ROOT, " %22s", c));
         out.append('\n');
-        StringBuilder csv = new StringBuilder("benchmark,mode,threads,impl,score,error,unit\n");
+        var csv = new StringBuilder("benchmark,mode,threads,impl,score,error,unit\n");
         for (var e : rows.entrySet()) {
-            Map<String, Result<?>> cells = e.getValue();
+            var cells = e.getValue();
             Result<?> ref = cells.containsKey("ocm") ? cells.get("ocm") : cells.get("ocmCache");
             out.append(e.getKey());
-            for (String c : COLUMNS) {
+            for (var c : COLUMNS) {
                 Result<?> r = cells.get(c);
                 if (r == null) {
                     out.append(String.format(Locale.ROOT, " %22s", "-"));
@@ -109,7 +109,7 @@ public final class CacheCompareRunner {
                 String ratio = ref == null ? "" : String.format(Locale.ROOT, "(%.2f)", r.getScore() / ref.getScore());
                 out.append(String.format(Locale.ROOT, " %9.2f ±%5.2f %6s", r.getScore(),
                     Double.isNaN(r.getScoreError()) ? 0.0 : r.getScoreError(), ratio));
-                String[] k = e.getKey().trim().split("\\s+");
+                var k = e.getKey().trim().split("\\s+");
                 csv.append(String.join(",", k[0], k[1], k[2], c, "" + r.getScore(), "" + r.getScoreError(),
                     r.getScoreUnit())).append('\n');
             }
@@ -117,8 +117,8 @@ public final class CacheCompareRunner {
         }
         System.out.println();
         System.out.print(out);
-        Path table = outDir.resolve("caches-" + stamp + ".txt");
-        Path csvPath = outDir.resolve("caches-" + stamp + ".csv");
+        var table = outDir.resolve("caches-" + stamp + ".txt");
+        var csvPath = outDir.resolve("caches-" + stamp + ".csv");
         Files.writeString(table, out);
         Files.writeString(csvPath, csv);
         System.out.println("Table: " + table.toAbsolutePath());

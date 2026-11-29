@@ -50,10 +50,10 @@ final class Maps {
      * profiles. It runs in every fork regardless of {@code impl}, so both forks do identical work.
      */
     static void pollute() {
-        final int rounds = 200_000;
-        final int keySpace = 1024;
-        Object[][] keys = new Object[5][keySpace];
-        for (int i = 0; i < keySpace; i++) {
+        final var rounds = 200_000;
+        final var keySpace = 1024;
+        var keys = new Object[5][keySpace];
+        for (var i = 0; i < keySpace; i++) {
             keys[0][i] = "k" + i;
             keys[1][i] = (long) i;
             keys[2][i] = (double) i;
@@ -70,8 +70,8 @@ final class Maps {
         };
         long sink = 0;
         for (java.util.Map<Object, Object> m : maps) {
-            for (int r = 0; r < rounds; r++) {
-                Object k = keys[r % 5][(r / 5) & (keySpace - 1)];
+            for (var r = 0; r < rounds; r++) {
+                var k = keys[r % 5][(r / 5) & (keySpace - 1)];
                 m.put(k, k);
                 m.putIfAbsent(k, k);
                 if (m.get(k) != null) sink++;
@@ -82,7 +82,7 @@ final class Maps {
                 m.replace(k, k);
                 if ((r & 3) == 0) m.remove(k);
             }
-            for (Object v : m.values()) sink += v.hashCode();
+            for (var v : m.values()) sink += v.hashCode();
             sink += m.size();
         }
         if (sink == 42) System.out.print("");  // keep the work observable
@@ -113,8 +113,8 @@ final class Maps {
 
     /** Boxed keys 0..n-1 (pre-boxed so boxing cost is not measured). */
     static Integer[] keys(int n, int offset) {
-        Integer[] keys = new Integer[n];
-        for (int i = 0; i < n; i++) {
+        var keys = new Integer[n];
+        for (var i = 0; i < n; i++) {
             keys[i] = offset + i;
         }
         return keys;
@@ -122,7 +122,7 @@ final class Maps {
 
     /** Fills a map with keys[i] -> keys[i]. */
     static void fill(ConcurrentMap<Integer, Integer> map, Integer[] keys) {
-        for (Integer k : keys) {
+        for (var k : keys) {
             map.put(k, k);
         }
     }
@@ -135,16 +135,16 @@ final class Maps {
         if (Integer.bitCount(length) != 1) {
             throw new IllegalArgumentException("length must be a power of two");
         }
-        SplittableRandom rnd = new SplittableRandom(seed);
-        int[] idx = new int[length];
-        for (int i = 0; i < length; i++) {
+        var rnd = new SplittableRandom(seed);
+        var idx = new int[length];
+        for (var i = 0; i < length; i++) {
             idx[i] = rnd.nextInt(n);
         }
         return idx;
     }
 
     static void checkImpl(Object map, String impl) {
-        String name = map.getClass().getName();
+        var name = map.getClass().getName();
         boolean ok = switch (impl) {
             case JDK -> name.equals("java.util.concurrent.ConcurrentHashMap");
             case OCHM -> name.equals("org.ochm.ObservableConcurrentHashMap");

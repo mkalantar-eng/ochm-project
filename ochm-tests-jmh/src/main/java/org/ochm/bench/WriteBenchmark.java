@@ -65,7 +65,7 @@ public class WriteBenchmark {
     }
 
     private Integer removeThenPut(Cursor c) {
-        Integer k = keys[c.next()];
+        var k = keys[c.next()];
         map.remove(k);
         return map.put(k, k);
     }
@@ -85,14 +85,14 @@ public class WriteBenchmark {
     @Benchmark
     @Threads(Threads.MAX)
     public Integer putOverwriteConcurrent(Cursor c) {
-        Integer k = keys[c.next()];
+        var k = keys[c.next()];
         return map.put(k, k);
     }
 
     @Benchmark
     @Threads(Threads.MAX)
     public Integer putIfAbsentHitConcurrent(Cursor c) {
-        Integer k = keys[c.next()];
+        var k = keys[c.next()];
         return map.putIfAbsent(k, k);
     }
 }

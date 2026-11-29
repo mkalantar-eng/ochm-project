@@ -56,8 +56,8 @@ public final class ProductCatalog {
     }
 
     public Optional<Product> find(String sku) {
-        boolean[] loadedHere = {false};
-        Optional<Product> p = cache.computeIfAbsent(sku, k -> {    // stored with the default TTL
+        var loadedHere = new boolean[] {false};
+        var p = cache.computeIfAbsent(sku, k -> {    // stored with the default TTL
             loadedHere[0] = true;
             return load(k);
         });

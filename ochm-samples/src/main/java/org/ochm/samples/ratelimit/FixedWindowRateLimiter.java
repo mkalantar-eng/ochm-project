@@ -2,6 +2,7 @@ package org.ochm.samples.ratelimit;
 
 import java.time.Duration;
 
+import org.ochm.ExpiringMap;
 import org.ochm.ObservableConcurrentHashMap;
 import org.ochm.Ticker;
 
@@ -25,7 +26,7 @@ import org.ochm.Ticker;
  */
 public final class FixedWindowRateLimiter {
 
-    private final ObservableConcurrentHashMap<String, Integer> counters;
+    private final ExpiringMap<String, Integer> counters;
     private final Ticker ticker;
     private final long windowNanos;
     private final int limit;
@@ -47,14 +48,14 @@ public final class FixedWindowRateLimiter {
 
     /** Counts one request; true if the client is still within its limit. */
     public boolean tryAcquire(String client) {
-        long window = Math.floorDiv(ticker.read(), windowNanos);
+        var window = Math.floorDiv(ticker.read(), windowNanos);
         int used = counters.merge(client + '#' + window, 1, Integer::sum);
         return used <= limit;
     }
 
     /** Requests the client has made in the current window. */
     public int used(String client) {
-        long window = Math.floorDiv(ticker.read(), windowNanos);
+        var window = Math.floorDiv(ticker.read(), windowNanos);
         return counters.getOrDefault(client + '#' + window, 0);
     }
 

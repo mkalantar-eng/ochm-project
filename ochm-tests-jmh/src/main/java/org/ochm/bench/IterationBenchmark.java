@@ -40,7 +40,7 @@ public class IterationBenchmark {
     @Setup
     public void setup() {
         isJdk = Maps.JDK.equals(impl);
-        Integer[] keys = Maps.keys(size, 0);
+        var keys = Maps.keys(size, 0);
         if (isJdk) {
             jdkMap = new java.util.concurrent.ConcurrentHashMap<>();
             map = jdkMap;
@@ -49,7 +49,7 @@ public class IterationBenchmark {
             map = ochmMap;
         }
         Maps.checkImpl(map, impl);
-        for (Integer k : keys) {
+        for (var k : keys) {
             map.put(k, k);
         }
     }
@@ -57,7 +57,7 @@ public class IterationBenchmark {
     @Benchmark
     public long iterateEntrySet() {
         long sum = 0;
-        for (Map.Entry<Integer, Integer> e : map.entrySet()) {
+        for (var e : map.entrySet()) {
             sum += e.getKey() + e.getValue();
         }
         return sum;
@@ -66,7 +66,7 @@ public class IterationBenchmark {
     @Benchmark
     public long iterateValues() {
         long sum = 0;
-        for (Integer v : map.values()) {
+        for (var v : map.values()) {
             sum += v;
         }
         return sum;
@@ -74,7 +74,7 @@ public class IterationBenchmark {
 
     @Benchmark
     public long forEachBiConsumer() {
-        long[] sum = new long[1];
+        var sum = new long[1];
         map.forEach((k, v) -> sum[0] += v);
         return sum[0];
     }

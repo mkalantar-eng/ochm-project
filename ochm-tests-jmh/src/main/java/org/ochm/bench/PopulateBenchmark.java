@@ -46,8 +46,8 @@ public class PopulateBenchmark {
 
     @Benchmark
     public ConcurrentMap<Integer, Integer> populate() {
-        ConcurrentMap<Integer, Integer> map = Maps.create(impl);
-        for (Integer k : keys) {
+        var map = Maps.create(impl);
+        for (var k : keys) {
             map.put(k, k);
         }
         return map;
@@ -55,8 +55,8 @@ public class PopulateBenchmark {
 
     @Benchmark
     public ConcurrentMap<Integer, Integer> populatePresized() {
-        ConcurrentMap<Integer, Integer> map = Maps.create(impl, size);
-        for (Integer k : keys) {
+        var map = Maps.create(impl, size);
+        for (var k : keys) {
             map.put(k, k);
         }
         return map;
@@ -64,8 +64,8 @@ public class PopulateBenchmark {
 
     @Benchmark
     public ConcurrentMap<Integer, Integer> populateParallel() {
-        ConcurrentMap<Integer, Integer> map = Maps.create(impl);
-        Integer[] ks = keys;
+        var map = Maps.create(impl);
+        var ks = keys;
         IntStream.range(0, ks.length).parallel().forEach(i -> map.put(ks[i], ks[i]));
         return map;
     }

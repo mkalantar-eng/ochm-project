@@ -52,11 +52,13 @@ public final class MapEvent<K,V> {
     ObservableConcurrentHashMap<K,V> map() { return source; }
     /** {@link #ENTRY_INSERTED}, {@link #ENTRY_UPDATED} or {@link #ENTRY_DELETED}. */
     public int getId() { return id; }
+    /** The key of the changed entry. */
     public K getKey() { return key; }
     /** The previous value; null for inserts and for lite registrations. */
     public V getOldValue() { return oldValue; }
     /** The new value; null for deletes and for lite registrations. */
     public V getNewValue() { return newValue; }
+    /** Why the change happened. */
     public Cause getCause() { return cause; }
     /** True if the map, not a caller, caused the change (Coherence naming). */
     public boolean isSynthetic() { return cause != Cause.EXPLICIT; }
@@ -65,7 +67,7 @@ public final class MapEvent<K,V> {
 
     @Override
     public String toString() {
-        String type = switch (id) {
+        var type = switch (id) {
             case ENTRY_INSERTED -> "INSERTED";
             case ENTRY_UPDATED -> "UPDATED";
             default -> "DELETED";

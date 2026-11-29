@@ -1,0 +1,156 @@
+package org.ochm;
+
+import java.time.Duration;
+import java.time.temporal.ChronoUnit;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * An {@link ObservableMap} whose entries can expire (design §5, §6). Each
+ * entry has its own time-to-live, counted from its last write
+ * (expire-after-write); the map has a default TTL, which may be
+ * {@link #EXPIRY_NEVER}. Implemented by {@link ObservableConcurrentHashMap}
+ * and extended by {@link Cache}; program against this interface to use
+ * either.
+ *
+ * <p><b>What a TTL means.</b>
+ * <ul>
+ * <li>Deadlines are kept in ticks of 2<sup>28</sup> ns (about 268 ms) and
+ *     rounded up: an entry is never treated as expired before its TTL has
+ *     passed, and becomes invisible between one and two ticks after (on a
+ *     factory cache, reads use the timekeeper's cached tick, so a delayed
+ *     timekeeper can make that later, never earlier).</li>
+ * <li>An expired entry is invisible at once to every read ({@code get},
+ *     {@code containsKey}, iteration, bulk operations), and every write
+ *     treats it as absent.</li>
+ * <li>It is physically removed by the write that meets it, by maintenance
+ *     that writers run when a tick passes (bounded per call), by
+ *     {@link #expireNow()}, or by a factory's timekeeper thread. Until then
+ *     {@code size()} and {@code mappingCount()} may still count it.</li>
+ * <li>Its removal is reported to listeners exactly once, as
+ *     {@link MapListener#entryDeleted} with {@link MapEvent#isExpired()}
+ *     true.</li>
+ * </ul>
+ *
+ * <p><b>TTL on update.</b> A write without a TTL argument ({@code put},
+ * {@code replace}, {@code compute}, {@code merge}, ...) gives the entry the
+ * map's default TTL again, counted from now. The forms below take an
+ * explicit TTL; {@link #KEEP_TTL} keeps an existing entry's deadline, and a
+ * zero or negative TTL means "already expired": nothing is inserted and an
+ * existing live entry is removed as expired.
+ *
+ * <p>Reads never cause events, and never extend a TTL (there is no
+ * expire-after-access).
+ */
+public interface ExpiringMap<K,V> extends ObservableMap<K,V> {
+
+    /** TTL argument meaning "this entry never expires" (compared with {@code equals}). */
+    Duration EXPIRY_NEVER = ChronoUnit.FOREVER.getDuration();
+
+    /**
+     * TTL argument meaning "keep the existing entry's deadline"; a new
+     * entry gets the map's default TTL.
+     */
+    Duration KEEP_TTL = Duration.ofSeconds(Long.MAX_VALUE, 999_999_998L);
+
+    /**
+     * Maps key to value with the given time-to-live, counted from now.
+     *
+     * @param ttl a positive TTL; {@link #EXPIRY_NEVER}; {@link #KEEP_TTL}
+     *        to keep an existing entry's deadline; or zero/negative,
+     *        meaning already expired: nothing is inserted and an existing
+     *        entry is removed
+     * @return the previous value, or null if there was no live mapping
+     * @throws NullPointerException if any argument is null
+     */
+    V put(K key, V value, Duration ttl);
+
+    /**
+     * As {@link #putIfAbsent(Object, Object)}, giving a new entry the
+     * given TTL. An expired entry counts as absent. With a zero or
+     * negative TTL nothing is inserted.
+     *
+     * @return the current live value, or null if there was none
+     * @throws NullPointerException if any argument is null
+     */
+    V putIfAbsent(K key, V value, Duration ttl);
+
+    /**
+     * As {@link #replace(Object, Object)}, with the given TTL for the
+     * replaced entry. A zero or negative TTL removes the entry.
+     *
+     * @return the previous value, or null if there was no live mapping
+     * @throws NullPointerException if any argument is null
+     */
+    V replace(K key, V value, Duration ttl);
+
+    /**
+     * As {@link #replace(Object, Object, Object)}, with the given TTL for
+     * the replaced entry. A zero or negative TTL removes the entry.
+     *
+     * @return true if the value was replaced
+     * @throws NullPointerException if any argument is null
+     */
+    boolean replace(K key, V oldValue, V newValue, Duration ttl);
+
+    /**
+     * Returns the remaining time-to-live of key's live entry (rounded up
+     * to the expiry tick), {@link #EXPIRY_NEVER} if it never expires, or
+     * null if there is no live entry.
+     *
+     * @throws NullPointerException if key is null
+     */
+    Duration getTtl(Object key);
+
+    /**
+     * Changes the time-to-live of key's live entry without changing its
+     * value, counted from now. A zero or negative TTL expires the entry now
+     * (it is removed); {@link #KEEP_TTL} changes nothing. Fires no event
+     * unless the entry is removed.
+     *
+     * @return true if a live entry was found
+     * @throws NullPointerException if any argument is null
+     */
+    boolean setTtl(K key, Duration ttl);
+
+    /** Returns this map's default time-to-live, or {@link #EXPIRY_NEVER}. */
+    Duration defaultTtl();
+
+    /**
+     * The number of mappings as a long. Runs due expiry maintenance first,
+     * and may still count expired entries not yet removed.
+     */
+    long mappingCount();
+
+    /**
+     * Removes every entry whose deadline has passed, on this thread (as
+     * Coherence's {@code evict()} or Caffeine's {@code cleanUp()}). Waits
+     * for a concurrent drain to finish first. Returns 0 at once when
+     * called from a listener inside a drain.
+     *
+     * @return the number of entries removed by this call
+     */
+    int expireNow();
+
+    /**
+     * As {@link #expireNow()}, visiting at most budget index nodes; the
+     * rest is left for later calls.
+     *
+     * @return the number of entries removed
+     * @throws IllegalArgumentException if budget is not positive
+     */
+    int expireNow(int budget);
+
+    /**
+     * Returns how long until the earliest indexed entry may be due, for
+     * scheduling {@link #expireNow()}: 0 if work is due now, or
+     * {@code Long.MAX_VALUE} if nothing is indexed. The answer may be
+     * early (an entry far in the future can share a wheel slot with a
+     * nearer tick), never late.
+     *
+     * @throws NullPointerException if unit is null
+     */
+    long nextExpiryDelay(TimeUnit unit);
+
+    /** Returns a snapshot of this map's expiry counters (design §5.6). */
+    ExpiryStats expiryStats();
+}

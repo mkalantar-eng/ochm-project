@@ -24,11 +24,11 @@ import org.junit.jupiter.api.Timeout;
 
 class EventTest {
 
-    static final Duration NEVER = ObservableConcurrentHashMap.EXPIRY_NEVER;
+    static final Duration NEVER = ExpiringMap.EXPIRY_NEVER;
 
     final ManualTicker ticker = new ManualTicker();
 
-    ObservableConcurrentHashMap<String,Integer> map() {
+    ExpiringMap<String,Integer> map() {
         return new ObservableConcurrentHashMap<>(16, NEVER, ticker);
     }
 
@@ -49,7 +49,7 @@ class EventTest {
         m.remove("b", 99);                    // no match: no event
         assertEquals(List.of("I a null->1", "U a 1->2", "I b null->1",
                              "U b 1->2", "U b 2->3", "D a 2->null"), r.take());
-        MapEvent<String,Integer> e = r.raw.get(0);
+        var e = r.raw.get(0);
         assertSame(m, e.getSource());
         assertEquals(ENTRY_INSERTED, e.getId());
         assertEquals(EXPLICIT, e.getCause());
@@ -81,7 +81,7 @@ class EventTest {
     @Test
     void viewsAndIteratorsReportExplicitDeletes() {
         var m = map();
-        for (int i = 0; i < 5; i++) m.put("k" + i, i);
+        for (var i = 0; i < 5; i++) m.put("k" + i, i);
         var r = new Recorder<String,Integer>();
         m.addMapListener(r);
         m.keySet().remove("k0");
@@ -106,7 +106,7 @@ class EventTest {
         m.expireNow();
         m.expireNow();
         assertEquals(List.of("D(X) a 1->null"), r.take());
-        MapEvent<String,Integer> e = r.raw.get(r.raw.size() - 1);
+        var e = r.raw.get(r.raw.size() - 1);
         assertTrue(e.isSynthetic());
         assertEquals(EXPIRED, e.getCause());
     }
@@ -117,7 +117,7 @@ class EventTest {
         var r = new Recorder<String,Integer>();
         m.addMapListener(r);
         List<String> ks = List.of("put", "cia", "cmp", "mrg", "rep", "rem");
-        for (int i = 0; i < ks.size(); i++)          // key i expires after i+1 seconds
+        for (var i = 0; i < ks.size(); i++)          // key i expires after i+1 seconds
             m.put(ks.get(i), 1, Duration.ofSeconds(i + 1));
         r.take();
         // each step expires exactly one key, so the write (not a drain) meets it
@@ -221,7 +221,7 @@ class EventTest {
         r.take();
         ticker.advance(Duration.ofSeconds(2));             // b expired, not yet removed
         m.clear();
-        List<String> got = r.take();
+        var got = r.take();
         Collections.sort(got);
         assertEquals(List.of("D a 1->null", "D(X) b 2->null"), got);
         assertTrue(m.isEmpty());
@@ -241,7 +241,7 @@ class EventTest {
     void listenerWritesAreFlattenedNotNested() {
         var m = map();
         List<String> seen = Collections.synchronizedList(new ArrayList<>());
-        AtomicInteger depth = new AtomicInteger();
+        var depth = new AtomicInteger();
         m.addMapListener(new MapListener<>() {
             public void entryInserted(MapEvent<String,Integer> e) {
                 assertEquals(1, depth.incrementAndGet(), "nested delivery");
@@ -287,7 +287,7 @@ class EventTest {
                 m.put("from-listener", 1);
             }
         });
-        for (int i = 0; i < 10; i++) m.put("k" + i, i, Duration.ofSeconds(1));
+        for (var i = 0; i < 10; i++) m.put("k" + i, i, Duration.ofSeconds(1));
         ticker.advance(Duration.ofSeconds(2));
         assertEquals(10, m.expireNow());
         assertEquals(1, m.size());
@@ -334,20 +334,20 @@ class EventTest {
             }
         }, false, Delivery.SYNC_UNDER_LOCK);
 
-        int threads = Math.max(4, Runtime.getRuntime().availableProcessors());
-        int keys = 2_000;
-        CountDownLatch go = new CountDownLatch(1);
+        var threads = Math.max(4, Runtime.getRuntime().availableProcessors());
+        var keys = 2_000;
+        var go = new CountDownLatch(1);
         List<Thread> ts = new ArrayList<>();
         List<Throwable> errors = Collections.synchronizedList(new ArrayList<>());
-        for (int t = 0; t < threads; t++) {
-            final int id = t;
-            Thread th = new Thread(() -> {
+        for (var t = 0; t < threads; t++) {
+            final var id = t;
+            var th = new Thread(() -> {
                 try {
                     go.await();
-                    ThreadLocalRandom r = ThreadLocalRandom.current();
-                    for (int i = 0; i < 100_000; i++) {
-                        int k = r.nextInt(keys);
-                        int v = r.nextInt(1000);
+                    var r = ThreadLocalRandom.current();
+                    for (var i = 0; i < 100_000; i++) {
+                        var k = r.nextInt(keys);
+                        var v = r.nextInt(1000);
                         switch (r.nextInt(10)) {
                             case 0 -> m.put(k, v);
                             case 1 -> m.put(k, v, Duration.ofMillis(r.nextInt(1, 2000)));
@@ -369,7 +369,7 @@ class EventTest {
             th.start();
         }
         go.countDown();
-        for (Thread th : ts)
+        for (var th : ts)
             th.join();
         assertEquals(List.of(), errors);
         assertEquals(List.of(), violations.subList(0, Math.min(5, violations.size())));

@@ -26,7 +26,7 @@ class AsyncEventTest {
     final List<CacheFactory> opened = new ArrayList<>();
 
     CacheFactory factory(String name, int threads, int capacity, FactoryConfig.TimekeeperMode mode) {
-        CacheFactory f = CacheFactory.create(FactoryConfig.builder().name(name).ticker(ticker)
+        var f = CacheFactory.create(FactoryConfig.builder().name(name).ticker(ticker)
             .timekeeper(mode).eventThreads(threads).eventQueueCapacity(capacity).build());
         opened.add(f);
         return f;
@@ -50,13 +50,13 @@ class AsyncEventTest {
     @Test
     @Timeout(30)
     void laneKeepsEveryProducersOrderAcrossWrapAndFull() throws Exception {
-        EventDispatcher.Lane lane = new EventDispatcher.Lane(64);
+        var lane = new EventDispatcher.Lane(64);
         int producers = 4, perProducer = 200_000;
         List<Thread> ts = new ArrayList<>();
-        for (int p = 0; p < producers; p++) {
-            final long tag = (long) p << 32;
-            Thread t = new Thread(() -> {
-                for (int i = 0; i < perProducer; i++) {
+        for (var p = 0; p < producers; p++) {
+            final var tag = (long) p << 32;
+            var t = new Thread(() -> {
+                for (var i = 0; i < perProducer; i++) {
                     Long item = tag | i;
                     while (!lane.offer(item))
                         Thread.onSpinWait();
@@ -65,9 +65,9 @@ class AsyncEventTest {
             ts.add(t);
             t.start();
         }
-        int[] next = new int[producers];
-        for (int got = 0; got < producers * perProducer; ) {
-            Object o = lane.poll();
+        var next = new int[producers];
+        for (var got = 0; got < producers * perProducer; ) {
+            var o = lane.poll();
             if (o == null) {
                 Thread.onSpinWait();
                 continue;
@@ -78,7 +78,7 @@ class AsyncEventTest {
             next[p]++;
             got++;
         }
-        for (Thread t : ts) t.join();
+        for (var t : ts) t.join();
         assertNull(lane.poll());
         assertTrue(lane.isEmpty());
     }
@@ -96,9 +96,9 @@ class AsyncEventTest {
 
     @Test
     void eventsArriveOnADispatcherThreadInWriteOrder() {
-        CacheFactory f = manual("order", 2, 1024);
+        var f = manual("order", 2, 1024);
         Cache<String,Integer> c = f.getCache("c");
-        Recorder<String,Integer> r = new Recorder<>();
+        var r = new Recorder<String,Integer>();
         c.addMapListener(r, false, Delivery.ASYNC);
         c.put("a", 1);
         c.put("a", 2);
@@ -119,9 +119,9 @@ class AsyncEventTest {
     @Test
     @Timeout(20)
     void writersDoNotWaitForASlowListener() throws Exception {
-        CacheFactory f = manual("slow", 1, 1024);
+        var f = manual("slow", 1, 1024);
         Cache<Integer,Integer> c = f.getCache("c");
-        CountDownLatch release = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
         Recorder<Integer,Integer> r = new Recorder<>() {
             @Override public void entryInserted(MapEvent<Integer,Integer> e) {
                 try { release.await(); } catch (InterruptedException ex) { throw new RuntimeException(ex); }
@@ -129,8 +129,8 @@ class AsyncEventTest {
             }
         };
         c.addMapListener(r, false, Delivery.ASYNC);
-        long t0 = System.nanoTime();
-        for (int i = 0; i < 100; i++)
+        var t0 = System.nanoTime();
+        for (var i = 0; i < 100; i++)
             c.put(i, i);
         assertTrue(System.nanoTime() - t0 < TimeUnit.SECONDS.toNanos(5), "writes returned without the listener");
         assertEquals(List.of(), r.events);
@@ -142,9 +142,10 @@ class AsyncEventTest {
     @Test
     @Timeout(20)
     void aFullQueueRejectsTheEventAndReportsItOnTheWriter() throws Exception {
-        CacheFactory f = manual("full", 1, 4);
+        var f = manual("full", 1, 4);
         Cache<String,Integer> c = f.getCache("c");
-        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
         List<String> rejected = Collections.synchronizedList(new ArrayList<>());
         List<String> rejectThreads = Collections.synchronizedList(new ArrayList<>());
         Recorder<String,Integer> r = new Recorder<>() {
@@ -164,7 +165,7 @@ class AsyncEventTest {
         c.addMapListener(r, false, Delivery.ASYNC);
         c.put("x", 1, Duration.ofSeconds(1));
         assertTrue(await(entered));                 // the dispatcher holds x's event; queue empty
-        for (int i = 1; i <= 4; i++)
+        for (var i = 1; i <= 4; i++)
             c.put("k" + i, i);                      // fills the 4 slots
         ticker.advance(Duration.ofSeconds(2));
         c.put("x", 2);                              // expired x reused: two events, one slot -> both rejected
@@ -184,9 +185,10 @@ class AsyncEventTest {
 
     @Test
     void liteAndKeyRegistrations() {
-        CacheFactory f = manual("lite", 2, 1024);
+        var f = manual("lite", 2, 1024);
         Cache<String,Integer> c = f.getCache("c");
-        Recorder<String,Integer> lite = new Recorder<>(), onlyB = new Recorder<>();
+        var lite = new Recorder<String,Integer>();
+        var onlyB = new Recorder<String,Integer>();
         c.addMapListener(lite, true, Delivery.ASYNC);
         c.addKeyListener(onlyB, "b", false, Delivery.ASYNC);
         c.put("a", 1);
@@ -201,10 +203,10 @@ class AsyncEventTest {
 
     @Test
     void configDefaultDeliveryAsyncIsUsedByShortRegistrations() {
-        CacheFactory f = manual("dflt", 1, 1024);
+        var f = manual("dflt", 1, 1024);
         Cache<String,Integer> c = f.getCache("c",
             CacheConfig.<String,Integer>builder().defaultDelivery(Delivery.ASYNC).build());
-        Recorder<String,Integer> r = new Recorder<>();
+        var r = new Recorder<String,Integer>();
         c.addMapListener(r);
         c.put("a", 1);
         assertTrue(f.flushEvents(WAIT));
@@ -214,10 +216,10 @@ class AsyncEventTest {
 
     @Test
     void expiryEventsGoThroughTheDispatcher() {
-        CacheFactory f = manual("exp", 2, 1024);
+        var f = manual("exp", 2, 1024);
         Cache<String,Integer> c = f.getCache("c",
             CacheConfig.<String,Integer>builder().defaultTtl(Duration.ofSeconds(1)).build());
-        Recorder<String,Integer> r = new Recorder<>();
+        var r = new Recorder<String,Integer>();
         c.addMapListener(r, false, Delivery.ASYNC);
         c.put("a", 1);
         ticker.advance(Duration.ofSeconds(2));
@@ -229,15 +231,17 @@ class AsyncEventTest {
 
     @Test
     void allModesOnOneCacheSeeTheSameEvents() {
-        CacheFactory f = manual("mixed", 3, 1 << 14);
+        var f = manual("mixed", 3, 1 << 14);
         Cache<Integer,Integer> c = f.getCache("c");
-        Recorder<Integer,Integer> a = new Recorder<>(), b = new Recorder<>(), d = new Recorder<>();
+        var a = new Recorder<Integer,Integer>();
+        var b = new Recorder<Integer,Integer>();
+        var d = new Recorder<Integer,Integer>();
         c.addMapListener(a, false, Delivery.SYNC_UNDER_LOCK);
         c.addMapListener(b, false, Delivery.SYNC_AFTER_LOCK);
         c.addMapListener(d, false, Delivery.ASYNC);
-        ThreadLocalRandom rnd = ThreadLocalRandom.current();
-        for (int i = 0; i < 5000; i++) {
-            int k = rnd.nextInt(50);
+        var rnd = ThreadLocalRandom.current();
+        for (var i = 0; i < 5000; i++) {
+            var k = rnd.nextInt(50);
             switch (rnd.nextInt(4)) {
                 case 0 -> c.put(k, i);
                 case 1 -> c.remove(k);
@@ -255,7 +259,7 @@ class AsyncEventTest {
     static Map<String, List<String>> byKey(List<String> events) {
         Map<String, List<String>> m = new java.util.TreeMap<>();
         synchronized (events) {
-            for (String e : events)
+            for (var e : events)
                 m.computeIfAbsent(e.split(" ")[1], k -> new ArrayList<>()).add(e);
         }
         return m;
@@ -264,9 +268,9 @@ class AsyncEventTest {
     @Test
     @Timeout(20)
     void listenersMayWriteToTheCacheFromTheDispatcher() throws Exception {
-        CacheFactory f = manual("nested", 1, 1024);
+        var f = manual("nested", 1, 1024);
         Cache<String,Integer> c = f.getCache("c");
-        CountDownLatch gotB = new CountDownLatch(1);
+        var gotB = new CountDownLatch(1);
         c.addMapListener(new MapListener<>() {
             public void entryInserted(MapEvent<String,Integer> e) {
                 if (e.getKey().equals("a"))
@@ -284,7 +288,7 @@ class AsyncEventTest {
     @Test
     @Timeout(20)
     void destroyDeliversQueuedEventsBeforeCacheDestroyed() {
-        CacheFactory f = manual("destroy", 1, 1024);
+        var f = manual("destroy", 1, 1024);
         Cache<Integer,Integer> c = f.getCache("c");
         List<String> got = Collections.synchronizedList(new ArrayList<>());
         c.addMapListener(new MapListener<>() {
@@ -294,7 +298,7 @@ class AsyncEventTest {
             }
             public void cacheDestroyed(ObservableMap<Integer,Integer> m) { got.add("destroyed"); }
         }, false, Delivery.ASYNC);
-        for (int i = 0; i < 5; i++)
+        for (var i = 0; i < 5; i++)
             c.put(i, i);
         f.destroyCache("c");
         assertEquals(List.of("I 0", "I 1", "I 2", "I 3", "I 4", "destroyed"), got);
@@ -303,9 +307,10 @@ class AsyncEventTest {
     @Test
     @Timeout(20)
     void destroyCacheNowDiscardsQueuedEventsAndDoesNotWait() throws Exception {
-        CacheFactory f = manual("kill", 1, 1024);
+        var f = manual("kill", 1, 1024);
         Cache<Integer,Integer> c = f.getCache("c");
-        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
         List<String> got = Collections.synchronizedList(new ArrayList<>());
         c.addMapListener(new MapListener<>() {
             public void entryInserted(MapEvent<Integer,Integer> e) {
@@ -317,10 +322,10 @@ class AsyncEventTest {
             }
             public void cacheDestroyed(ObservableMap<Integer,Integer> m) { got.add("destroyed"); }
         }, false, Delivery.ASYNC);
-        for (int i = 0; i < 5; i++)
+        for (var i = 0; i < 5; i++)
             c.put(i, i);
         assertTrue(await(entered));                 // event 0 running, 1..4 queued
-        long t0 = System.nanoTime();
+        var t0 = System.nanoTime();
         f.destroyCacheNow("c");                     // must not wait for the blocked listener
         assertTrue(System.nanoTime() - t0 < TimeUnit.SECONDS.toNanos(2));
         assertTrue(c.isDestroyed());
@@ -345,29 +350,29 @@ class AsyncEventTest {
     @Test
     @Timeout(20)
     void oneSetOfThreadsForManyCachesStoppedByClose() throws Exception {
-        CacheFactory f = manual("many", 3, 1024);
+        var f = manual("many", 3, 1024);
         List<Recorder<Integer,Integer>> rs = new ArrayList<>();
-        for (int i = 0; i < 20; i++) {
+        for (var i = 0; i < 20; i++) {
             Cache<Integer,Integer> c = f.getCache("c" + i);
-            Recorder<Integer,Integer> r = new Recorder<>();
+            var r = new Recorder<Integer,Integer>();
             c.addMapListener(r, false, Delivery.ASYNC);
             rs.add(r);
-            for (int k = 0; k < 10; k++)
+            for (var k = 0; k < 10; k++)
                 c.put(k, k);
         }
         assertTrue(f.flushEvents(WAIT));
         Set<String> seen = new java.util.HashSet<>();
-        for (Recorder<Integer,Integer> r : rs) {
+        for (var r : rs) {
             assertEquals(10, r.events.size());
             seen.addAll(distinct(r.threads));
         }
         assertEquals(Set.of("many-events-0", "many-events-1", "many-events-2"), seen);
-        List<Thread> threads = Thread.getAllStackTraces().keySet().stream()
+        var threads = Thread.getAllStackTraces().keySet().stream()
             .filter(t -> t.getName().startsWith("many-events-")).toList();
         assertEquals(3, threads.size());
         Cache<Integer,Integer> c0 = f.getCache("c0");
         f.close();
-        for (Thread t : threads) {
+        for (var t : threads) {
             t.join(5_000);
             assertFalse(t.isAlive(), t.getName());
         }
@@ -377,7 +382,7 @@ class AsyncEventTest {
 
     @Test
     void noDispatcherThreadsUntilTheFirstAsyncRegistration() {
-        CacheFactory f = manual("lazy", 2, 1024);
+        var f = manual("lazy", 2, 1024);
         Cache<Integer,Integer> c = f.getCache("c");
         c.addMapListener(new Recorder<>());         // mode B: no threads
         c.put(1, 1);
@@ -395,7 +400,7 @@ class AsyncEventTest {
     @Test
     @Timeout(60)
     void racingWritersKeepPerKeyOrderAndReplayExactly() throws Exception {
-        CacheFactory f = CacheFactory.create(FactoryConfig.builder().name("drace")
+        var f = CacheFactory.create(FactoryConfig.builder().name("drace")
             .eventThreads(3).eventQueueCapacity(1 << 20).build());
         opened.add(f);
         Cache<Integer,Integer> c = f.getCache("c",
@@ -403,7 +408,7 @@ class AsyncEventTest {
         Map<Integer,Integer> model = new java.util.concurrent.ConcurrentHashMap<>();
         Map<Integer,String> keyThread = new java.util.concurrent.ConcurrentHashMap<>();
         List<String> violations = Collections.synchronizedList(new ArrayList<>());
-        AtomicLong delivered = new AtomicLong();
+        var delivered = new AtomicLong();
         c.addMapListener(new MapListener<Integer,Integer>() {
             void thread(Integer k) {
                 delivered.incrementAndGet();
@@ -426,13 +431,13 @@ class AsyncEventTest {
         }, false, Delivery.ASYNC);
 
         int threads = 4, keys = 500;
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        var end = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
         List<Thread> ts = new ArrayList<>();
         List<Throwable> errors = Collections.synchronizedList(new ArrayList<>());
-        for (int t = 0; t < threads; t++) {
-            Thread th = new Thread(() -> {
+        for (var t = 0; t < threads; t++) {
+            var th = new Thread(() -> {
                 try {
-                    ThreadLocalRandom r = ThreadLocalRandom.current();
+                    var r = ThreadLocalRandom.current();
                     while (System.nanoTime() < end) {
                         int k = r.nextInt(keys), v = r.nextInt(100);
                         switch (r.nextInt(7)) {
@@ -452,9 +457,9 @@ class AsyncEventTest {
             ts.add(th);
             th.start();
         }
-        for (Thread th : ts) th.join();
+        for (var th : ts) th.join();
         assertEquals(List.of(), errors);
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        var deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (c.mappingCount() > 0 && System.nanoTime() < deadline)
             Thread.sleep(50);
         assertEquals(0, c.mappingCount());

@@ -43,21 +43,21 @@ class PriceFeedPublisherTest {
     void close() { factories.forEach(CacheFactory::close); }
 
     CacheFactory factory(int queueCapacity) {
-        CacheFactory f = clock.factory("prices-test-" + factories.size(), queueCapacity);
+        var f = clock.factory("prices-test-" + factories.size(), queueCapacity);
         factories.add(f);
         return f;
     }
 
     @Test
     void subscribersSeeEveryChangeInOrderAndStaleQuotesAreDelisted() {
-        CacheFactory f = factory(8192);
-        PriceFeedPublisher feed = new PriceFeedPublisher(f, Duration.ofSeconds(30), sink);
-        for (int i = 1; i <= 100; i++)
+        var f = factory(8192);
+        var feed = new PriceFeedPublisher(f, Duration.ofSeconds(30), sink);
+        for (var i = 1; i <= 100; i++)
             feed.onQuote("ACME", BigDecimal.valueOf(i));
         feed.onQuote("INIT", new BigDecimal("12.50"));
         f.flushEvents(Duration.ofSeconds(10));
         List<String> expected = new ArrayList<>();
-        for (int i = 1; i <= 100; i++) expected.add(String.valueOf(i));
+        for (var i = 1; i <= 100; i++) expected.add(String.valueOf(i));
         assertEquals(expected, sink.log.get("ACME"), "per-symbol order");
         advanceAndSettle(clock, f, Duration.ofSeconds(20));
         feed.onQuote("ACME", BigDecimal.valueOf(101));          // ACME keeps trading, INIT goes quiet
@@ -69,18 +69,18 @@ class PriceFeedPublisherTest {
 
     @Test
     void rejectedEventsAreRepairedByResync() {
-        CacheFactory f = factory(4);                              // tiny queue
+        var f = factory(4);                              // tiny queue
         sink.delayNanos = 200_000;                                // slow downstream: 0.2 ms per message
-        PriceFeedPublisher feed = new PriceFeedPublisher(f, Duration.ofMinutes(5), sink);
-        for (int round = 0; round < 50; round++)
-            for (int s = 0; s < 20; s++)
+        var feed = new PriceFeedPublisher(f, Duration.ofMinutes(5), sink);
+        for (var round = 0; round < 50; round++)
+            for (var s = 0; s < 20; s++)
                 feed.onQuote("SYM" + s, BigDecimal.valueOf(round * 100 + s));
         f.flushEvents(Duration.ofSeconds(30));
         assertTrue(feed.rejectedEvents() > 0, "the test needs the queue to overflow");
         sink.delayNanos = 0;
-        for (int pass = 0; pass < 10 && feed.resync() > 0; pass++)
+        for (var pass = 0; pass < 10 && feed.resync() > 0; pass++)
             f.flushEvents(Duration.ofSeconds(30));
-        for (int s = 0; s < 20; s++)                              // the downstream converged
+        for (var s = 0; s < 20; s++)                              // the downstream converged
             assertEquals(feed.price("SYM" + s).toPlainString(), sink.last.get("SYM" + s), "SYM" + s);
     }
 }

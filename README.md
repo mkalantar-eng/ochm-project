@@ -24,5 +24,22 @@ ochm-samples/run.sh           # the sample demos
 ochm-tests-jmh/bench.sh --quick   # a quick benchmark pass (see the script header for modes)
 ```
 
+## API at a glance
+
+Program against the interfaces: `ObservableMap` (listeners) ← `ExpiringMap` (TTLs, `expireNow`, `expiryStats`) ← `Cache` (a named cache from a `CacheFactory`). All extend `java.util.concurrent.ConcurrentMap`. The class `ObservableConcurrentHashMap` is needed only to construct a standalone map and for the JDK's parallel bulk operations. Details: design doc §6.3.
+
+```java
+ExpiringMap<String, Session> sessions = new ObservableConcurrentHashMap<>(1024, Duration.ofMinutes(30));
+sessions.put(id, s);                                   // default TTL
+sessions.put(id, s, Duration.ofMinutes(5));            // per-entry TTL
+sessions.addMapListener(new MapListener<>() {
+    public void entryDeleted(MapEvent<String, Session> e) { if (e.isExpired()) audit(e.getOldValue()); }
+});
+
+try (var factory = CacheFactory.create()) {            // timekeeper and event threads
+    Cache<String, Order> orders = factory.getCache("orders");
+}
+```
+
 Every JVM that loads ochm needs:
 `--add-exports java.base/jdk.internal.misc=ALL-UNNAMED`, `--add-exports java.base/jdk.internal.util=ALL-UNNAMED`, `--add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED`, `--add-exports java.base/jdk.internal.access=ALL-UNNAMED`.

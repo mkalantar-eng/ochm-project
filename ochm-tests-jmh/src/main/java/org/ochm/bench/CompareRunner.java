@@ -65,11 +65,11 @@ public final class CompareRunner {
     static final String COL_OCHM_CONTENDED = "ochm -RestrictContended";
 
     public static void main(String[] args) throws RunnerException, IOException {
-        boolean quick = false;
-        boolean contendedVariant = true;
-        String tag = "";
+        var quick = false;
+        var contendedVariant = true;
+        var tag = "";
         List<String> jmhArgs = new ArrayList<>();
-        for (String a : args) {
+        for (var a : args) {
             switch (a) {
                 case "--quick" -> quick = true;
                 case "--no-contended-variant" -> contendedVariant = false;
@@ -96,8 +96,8 @@ public final class CompareRunner {
                 ? new ArrayList<>(cli.getParameter("impl").get())
                 : null;
 
-        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + tag;
-        Path outDir = Path.of("target", "jmh-results");
+        var stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")) + tag;
+        var outDir = Path.of("target", "jmh-results");
         Files.createDirectories(outDir);
 
         // column -> results
@@ -112,13 +112,13 @@ public final class CompareRunner {
                     outDir.resolve("results-" + stamp + "-unrestricted-contended.json")));
         }
 
-        Table table = new Table();
-        for (RunResult r : byColumn.get("main")) {
+        var table = new Table();
+        for (var r : byColumn.get("main")) {
             table.add(r, r.getParams().getParam("impl"));
         }
-        Collection<RunResult> variant = byColumn.get(COL_OCHM_CONTENDED);
+        var variant = byColumn.get(COL_OCHM_CONTENDED);
         if (variant != null) {
-            for (RunResult r : variant) {
+            for (var r : variant) {
                 table.add(r, COL_OCHM_CONTENDED);
             }
         }
@@ -132,8 +132,8 @@ public final class CompareRunner {
         System.out.println();
         table.print(System.out, variant != null);
 
-        Path csv = outDir.resolve("comparison-" + stamp + ".csv");
-        try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(csv))) {
+        var csv = outDir.resolve("comparison-" + stamp + ".csv");
+        try (var w = new PrintWriter(Files.newBufferedWriter(csv))) {
             table.csv(w);
         }
         System.out.println();
@@ -143,7 +143,7 @@ public final class CompareRunner {
 
     private static Collection<RunResult> run(CommandLineOptions cli, boolean quick, List<String> impls,
                                              String[] extraJvmArgs, Path json) throws RunnerException {
-        ChainedOptionsBuilder b = new OptionsBuilder().parent(cli);
+        var b = new OptionsBuilder().parent(cli);
 
         if (cli.getIncludes().isEmpty()) {
             // the Cache* benchmarks have their own runner (CacheCompareRunner)
@@ -188,29 +188,29 @@ public final class CompareRunner {
         final Map<String, Row> rows = new TreeMap<>();
 
         void add(RunResult r, String column) {
-            BenchmarkParams p = r.getParams();
-            String full = p.getBenchmark();
-            String pkg = CompareRunner.class.getPackageName() + ".";
+            var p = r.getParams();
+            var full = p.getBenchmark();
+            var pkg = CompareRunner.class.getPackageName() + ".";
             String bench = full.startsWith(pkg) ? full.substring(pkg.length()) : full;
 
-            StringBuilder ps = new StringBuilder();
-            for (String k : new java.util.TreeSet<>(p.getParamsKeys())) {
+            var ps = new StringBuilder();
+            for (var k : new java.util.TreeSet<>(p.getParamsKeys())) {
                 if (!k.equals("impl")) {
                     if (!ps.isEmpty()) ps.append(',');
                     ps.append(k).append('=').append(p.getParam(k));
                 }
             }
-            String mode = p.getMode().shortLabel();
+            var mode = p.getMode().shortLabel();
             put(bench, ps.toString(), p.getThreads(), mode, column, r.getPrimaryResult());
 
             // @Group members (and profiler outputs, if any) come as secondary results
-            for (Map.Entry<String, Result> e : r.getSecondaryResults().entrySet()) {
+            for (var e : r.getSecondaryResults().entrySet()) {
                 put(bench + ":" + e.getKey(), ps.toString(), p.getThreads(), mode, column, e.getValue());
             }
         }
 
         private void put(String bench, String params, int threads, String mode, String column, Result res) {
-            String key = bench + "|" + params + "|" + String.format("%04d", threads) + "|" + mode;
+            var key = bench + "|" + params + "|" + String.format("%04d", threads) + "|" + mode;
             rows.computeIfAbsent(key, k -> new Row(bench, params, threads, mode))
                     .cells.put(column, new Cell(res.getScore(), res.getScoreError(), res.getScoreUnit()));
         }
@@ -218,10 +218,10 @@ public final class CompareRunner {
         /** Positive = b is faster than a. */
         static String delta(Row row, Cell a, Cell b) {
             if (a == null || b == null || a.score == 0 || b.score == 0) return "";
-            boolean higherIsBetter = row.mode.equals(Mode.Throughput.shortLabel());
+            var higherIsBetter = row.mode.equals(Mode.Throughput.shortLabel());
             double rel = higherIsBetter ? b.score / a.score - 1 : a.score / b.score - 1;
-            double err = (Double.isNaN(a.error) ? 0 : a.error) + (Double.isNaN(b.error) ? 0 : b.error);
-            boolean noise = Math.abs(a.score - b.score) <= err;
+            var err = (Double.isNaN(a.error) ? 0 : a.error) + (Double.isNaN(b.error) ? 0 : b.error);
+            var noise = Math.abs(a.score - b.score) <= err;
             return String.format(Locale.ROOT, "%+.1f%%%s", rel * 100, noise ? " ~" : "");
         }
 
@@ -237,29 +237,29 @@ public final class CompareRunner {
         /** The columns present in this table, in a fixed order. */
         List<String> columns(boolean withVariant) {
             List<String> cols = new ArrayList<>();
-            for (String c : IMPL_COLUMNS)
+            for (var c : IMPL_COLUMNS)
                 if (rows.values().stream().anyMatch(r -> r.cells.containsKey(c))) cols.add(c);
             if (withVariant) cols.add(COL_OCHM_CONTENDED);
             return cols;
         }
 
         void print(java.io.PrintStream out, boolean withVariant) {
-            List<String> cols = columns(withVariant);
-            StringBuilder f = new StringBuilder("%-50s %-13s %3s %-5s %-10s");
+            var cols = columns(withVariant);
+            var f = new StringBuilder("%-50s %-13s %3s %-5s %-10s");
             List<Object> hdr = new ArrayList<>(List.of("Benchmark", "Params", "Thr", "Mode", "Unit"));
-            for (String c : cols) {
+            for (var c : cols) {
                 f.append(c.equals(COL_JDK) ? " %24s" : " %24s %11s");
                 hdr.add(c);
                 if (!c.equals(COL_JDK)) hdr.add("delta");
             }
-            String fmt = f.append("%n").toString();
+            var fmt = f.append("%n").toString();
             out.printf(fmt, hdr.toArray());
-            for (Row row : rows.values()) {
-                Cell j = row.cells.get(COL_JDK);
-                String unit = row.cells.values().stream().findFirst().map(c -> c.unit).orElse("");
+            for (var row : rows.values()) {
+                var j = row.cells.get(COL_JDK);
+                var unit = row.cells.values().stream().findFirst().map(c -> c.unit).orElse("");
                 List<Object> vals = new ArrayList<>(List.of(row.bench, row.params, row.threads, row.mode, unit));
-                for (String c : cols) {
-                    Cell x = row.cells.get(c);
+                for (var c : cols) {
+                    var x = row.cells.get(c);
                     vals.add(fmt(x));
                     if (!c.equals(COL_JDK)) vals.add(delta(row, j, x));
                 }
@@ -268,18 +268,18 @@ public final class CompareRunner {
         }
 
         void csv(PrintWriter w) {
-            List<String> cols = columns(rows.values().stream().anyMatch(r -> r.cells.containsKey(COL_OCHM_CONTENDED)));
-            StringBuilder h = new StringBuilder("benchmark,params,threads,mode,unit");
-            for (String c : cols) {
-                String n = c.replace(' ', '_').replace("-", "");
+            var cols = columns(rows.values().stream().anyMatch(r -> r.cells.containsKey(COL_OCHM_CONTENDED)));
+            var h = new StringBuilder("benchmark,params,threads,mode,unit");
+            for (var c : cols) {
+                var n = c.replace(' ', '_').replace("-", "");
                 h.append(',').append(n).append(',').append(n).append("_error");
             }
             w.println(h);
-            for (Row row : rows.values()) {
-                String unit = row.cells.values().stream().findFirst().map(c -> c.unit).orElse("");
-                StringBuilder l = new StringBuilder(String.format(Locale.ROOT, "%s,\"%s\",%d,%s,%s",
+            for (var row : rows.values()) {
+                var unit = row.cells.values().stream().findFirst().map(c -> c.unit).orElse("");
+                var l = new StringBuilder(String.format(Locale.ROOT, "%s,\"%s\",%d,%s,%s",
                         row.bench, row.params, row.threads, row.mode, unit));
-                for (String c : cols) l.append(',').append(num(row.cells.get(c)));
+                for (var c : cols) l.append(',').append(num(row.cells.get(c)));
                 w.println(l);
             }
         }

@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 import org.ochm.Cache;
 import org.ochm.CacheConfig;
@@ -39,7 +40,7 @@ public final class OrderStore {
 
     private final Cache<String, Order> orders;
     /** customer -> ids of that customer's open orders. */
-    private final ConcurrentHashMap<String, Set<String>> byCustomer = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, Set<String>> byCustomer = new ConcurrentHashMap<>();
 
     public OrderStore(CacheFactory factory, Duration orderTtl) {
         orders = factory.getCache("open-orders",
@@ -97,7 +98,7 @@ public final class OrderStore {
 
     /** Ids of the customer's open orders (a snapshot). */
     public Set<String> openOrdersOf(String customer) {
-        Set<String> ids = byCustomer.get(customer);
+        var ids = byCustomer.get(customer);
         return ids == null ? Set.of() : Set.copyOf(ids);
     }
 

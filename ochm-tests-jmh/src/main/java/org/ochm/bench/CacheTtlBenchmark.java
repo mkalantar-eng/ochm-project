@@ -50,9 +50,9 @@ public class CacheTtlBenchmark {
         cache = CacheAdapters.forTtl(variant, size * 2, BASE_TTL);
         perEntry = CacheAdapters.mode(variant).equals("perEntry");
         keys = new Integer[size * 2];
-        for (int i = 0; i < keys.length; i++)
+        for (var i = 0; i < keys.length; i++)
             keys[i] = i + 1_000_000;          // outside the Integer cache, like real keys
-        for (int i = 0; i < size; i++)
+        for (var i = 0; i < size; i++)
             write(keys[i], i);
     }
 
@@ -76,9 +76,9 @@ public class CacheTtlBenchmark {
 
         @Setup(Level.Trial)
         public void setup(CacheTtlBenchmark b) {
-            SplittableRandom r = new SplittableRandom(Thread.currentThread().threadId() * 31 + 7);
+            var r = new SplittableRandom(Thread.currentThread().threadId() * 31 + 7);
             idx = new int[IDX];
-            for (int j = 0; j < IDX; j++)
+            for (var j = 0; j < IDX; j++)
                 idx[j] = r.nextInt(b.size);
         }
 
@@ -98,21 +98,21 @@ public class CacheTtlBenchmark {
 
     @Benchmark
     public void putUpdate(Cursor c) {
-        int i = c.next();
+        var i = c.next();
         write(keys[i], i);
     }
 
     @Benchmark
     @Threads(4)
     public void putUpdate_4t(Cursor c) {
-        int i = c.next();
+        var i = c.next();
         write(keys[i], i);
     }
 
     @Benchmark
     public void putRemove(Cursor c) {
-        int i = c.next();
-        Integer k = keys[size + i];
+        var i = c.next();
+        var k = keys[size + i];
         write(k, i);
         cache.remove(k);
     }
@@ -121,7 +121,7 @@ public class CacheTtlBenchmark {
     @Benchmark
     @Threads(4)
     public Integer mixed90_10_4t(Cursor c) {
-        int i = c.next();
+        var i = c.next();
         if (c.i % 10 == 0) {
             write(keys[i], i);
             return null;

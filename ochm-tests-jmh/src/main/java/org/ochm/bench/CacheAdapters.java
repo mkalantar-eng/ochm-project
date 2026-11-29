@@ -14,6 +14,7 @@ import org.ochm.Cache;
 import org.ochm.CacheConfig;
 import org.ochm.CacheFactory;
 import org.ochm.Delivery;
+import org.ochm.ExpiringMap;
 import org.ochm.FactoryConfig;
 import org.ochm.MapEvent;
 import org.ochm.MapListener;
@@ -65,8 +66,8 @@ final class CacheAdapters {
     /** TTL configuration: the default TTL and the per-entry TTL table in [base, 2 base). */
     record Ttl(String mode, Duration defaultTtl, Duration[] perEntry) {
         static Ttl of(String mode, Duration base) {
-            Duration[] t = new Duration[TTL_TABLE];
-            for (int i = 0; i < TTL_TABLE; i++)
+            var t = new Duration[TTL_TABLE];
+            for (var i = 0; i < TTL_TABLE; i++)
                 t[i] = base.plus(base.multipliedBy(i).dividedBy(TTL_TABLE));
             return new Ttl(mode, base, t);
         }
@@ -107,8 +108,7 @@ final class CacheAdapters {
     private static TtlCache jdk(Ttl ttl, String listener, int capacity) {
         if (!ttl.mode().equals("none")) throw unsupported("jdk", "TTL");
         if (!listener.equals("none")) throw unsupported("jdk", "listeners");
-        java.util.concurrent.ConcurrentHashMap<Integer,Integer> m =
-            new java.util.concurrent.ConcurrentHashMap<>(capacity);
+        var m = new java.util.concurrent.ConcurrentHashMap<Integer,Integer>(capacity);   // mappingCount: class only
         return new TtlCache() {
             public Integer get(Integer k) { return m.get(k); }
             public void put(Integer k, Integer v) { m.put(k, v); }
@@ -130,9 +130,9 @@ final class CacheAdapters {
     }
 
     /** Our map behind either ocm or ocmCache. */
-    private static TtlCache ours(ObservableConcurrentHashMap<Integer,Integer> m, Ttl ttl,
+    private static TtlCache ours(ExpiringMap<Integer,Integer> m, Ttl ttl,
                                  Runnable onClose, LongAdder events) {
-        final Duration[] table = ttl.perEntry();
+        final var table = ttl.perEntry();
         return new TtlCache() {
             public Integer get(Integer k) { return m.get(k); }
             public void put(Integer k, Integer v) { m.put(k, v); }
@@ -142,7 +142,7 @@ final class CacheAdapters {
             public long liveNoMaintenance(long inserted) { return inserted - m.expiryStats().expiredCount(); }
             public void close() { onClose.run(); }
             public String eventReport() {
-                String r = events == null ? "" : "events=" + events.sum();
+                var r = events == null ? "" : "events=" + events.sum();
                 if (m instanceof Cache<?,?> c) r += " rejected=" + c.stats().rejectedEvents();
                 return r;
             }
@@ -150,7 +150,7 @@ final class CacheAdapters {
     }
 
     private static TtlCache ocm(Ttl ttl, String listener, int capacity, LongAdder events) {
-        ObservableConcurrentHashMap<Integer,Integer> m = ttl.hasDefault()
+        ExpiringMap<Integer,Integer> m = ttl.hasDefault()
             ? new ObservableConcurrentHashMap<>(capacity, ttl.defaultTtl())
             : new ObservableConcurrentHashMap<>(capacity);
         switch (listener) {
@@ -164,15 +164,15 @@ final class CacheAdapters {
 
     private static TtlCache ocmCache(Ttl ttl, String listener, int capacity, LongAdder events) {
         // -Dbench.eventThreads=N overrides the factory default (profiling mode D)
-        FactoryConfig.Builder fb = FactoryConfig.builder().name("bench").eventQueueCapacity(1 << 16);
-        Integer et = Integer.getInteger("bench.eventThreads");
+        var fb = FactoryConfig.builder().name("bench").eventQueueCapacity(1 << 16);
+        var et = Integer.getInteger("bench.eventThreads");
         if (et != null) fb.eventThreads(et);
-        CacheFactory f = CacheFactory.create(fb.build());
-        CacheConfig<Integer,Integer> cfg = CacheConfig.<Integer,Integer>builder()
+        var f = CacheFactory.create(fb.build());
+        var cfg = CacheConfig.<Integer,Integer>builder()
             .initialCapacity(capacity)
-            .defaultTtl(ttl.hasDefault() ? ttl.defaultTtl() : ObservableConcurrentHashMap.EXPIRY_NEVER)
+            .defaultTtl(ttl.hasDefault() ? ttl.defaultTtl() : ExpiringMap.EXPIRY_NEVER)
             .build();
-        Cache<Integer,Integer> c = f.getCache("bench", cfg);
+        var c = f.getCache("bench", cfg);
         switch (listener) {
             case "none" -> {}
             case "sync" -> c.addMapListener(new CountingListener(events), false, Delivery.SYNC_AFTER_LOCK);
@@ -180,7 +180,7 @@ final class CacheAdapters {
             case "async" -> c.addMapListener(new CountingListener(events), false, Delivery.ASYNC);
             default -> throw unsupported("ocmCache", "listener mode " + listener);
         }
-        return ours((ObservableConcurrentHashMap<Integer,Integer>) c, ttl, () -> {
+        return ours(c, ttl, () -> {
             f.flushEvents(Duration.ofSeconds(30));
             f.close();
         }, events);
@@ -189,7 +189,7 @@ final class CacheAdapters {
     // ---------------- Caffeine
 
     private static TtlCache caffeine(Ttl ttl, String listener, int capacity, LongAdder events) {
-        Caffeine<Object,Object> b = Caffeine.newBuilder().initialCapacity(capacity);
+        var b = Caffeine.newBuilder().initialCapacity(capacity);
         switch (listener) {
             case "none" -> {}
             // Caffeine reports removals only (explicit, replaced, expired, ...): no insert events.
@@ -197,7 +197,7 @@ final class CacheAdapters {
             case "async" -> b.removalListener((k, v, cause) -> events.increment());   // commonPool
             default -> throw unsupported("caffeine", "listener mode " + listener);
         }
-        final long defNanos = ttl.defaultTtl().toNanos();
+        final var defNanos = ttl.defaultTtl().toNanos();
         com.github.benmanes.caffeine.cache.Cache<Integer,Integer> c;
         Policy.VarExpiration<Integer,Integer> var = null;
         switch (ttl.mode()) {
@@ -213,10 +213,10 @@ final class CacheAdapters {
             }
             default -> throw unsupported("caffeine", "TTL mode " + ttl.mode());
         }
-        final long[] table = new long[TTL_TABLE];
-        for (int i = 0; i < TTL_TABLE; i++) table[i] = ttl.perEntry()[i].toNanos();
-        final com.github.benmanes.caffeine.cache.Cache<Integer,Integer> cache = c;
-        final Policy.VarExpiration<Integer,Integer> vx = var;
+        final var table = new long[TTL_TABLE];
+        for (var i = 0; i < TTL_TABLE; i++) table[i] = ttl.perEntry()[i].toNanos();
+        final var cache = c;
+        final var vx = var;
         return new TtlCache() {
             public Integer get(Integer k) { return cache.getIfPresent(k); }
             public void put(Integer k, Integer v) { cache.put(k, v); }
@@ -236,7 +236,7 @@ final class CacheAdapters {
     // ---------------- Coherence CE
 
     private static TtlCache coherence(Ttl ttl, String listener, int capacity, LongAdder events) {
-        LocalCache c = new LocalCache(LocalCache.DEFAULT_UNITS,      // unlimited: no size eviction
+        var c = new LocalCache(LocalCache.DEFAULT_UNITS,      // unlimited: no size eviction
             ttl.hasDefault() ? (int) ttl.defaultTtl().toMillis() : 0);
         switch (listener) {
             case "none" -> {}
@@ -248,8 +248,8 @@ final class CacheAdapters {
             });
             default -> throw unsupported("coherence LocalCache", "listener mode " + listener);
         }
-        final long[] table = new long[TTL_TABLE];
-        for (int i = 0; i < TTL_TABLE; i++) table[i] = ttl.perEntry()[i].toMillis();
+        final var table = new long[TTL_TABLE];
+        for (var i = 0; i < TTL_TABLE; i++) table[i] = ttl.perEntry()[i].toMillis();
         return new TtlCache() {
             public Integer get(Integer k) { return (Integer) c.get(k); }
             public void put(Integer k, Integer v) { c.put(k, v); }

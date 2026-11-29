@@ -41,7 +41,6 @@ import java.io.Serializable;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.time.Duration;
-import java.time.temporal.ChronoUnit;
 import java.util.AbstractMap;
 import java.util.Arrays;
 import java.util.Collection;
@@ -84,7 +83,51 @@ import jdk.internal.util.ArraysSupport;
 import jdk.internal.vm.annotation.Stable;
 
 /**
- * A hash table supporting full concurrency of retrievals and
+ * A fork of the JDK 25 {@link java.util.concurrent.ConcurrentHashMap}
+ * that adds <b>per-entry expiry</b> ({@link ExpiringMap}) and <b>change
+ * events</b> ({@link ObservableMap}) while keeping its lock-free reads and
+ * per-bin locking (design: {@code docs/expiry-design.md}). Program against
+ * {@link ExpiringMap}, {@link ObservableMap} or {@link java.util.concurrent.ConcurrentMap};
+ * use {@link CacheFactory} for several named caches that share a
+ * timekeeper and event threads.
+ *
+ * <h2>What this class adds</h2>
+ *
+ * <ul>
+ * <li><b>Expiry.</b> Every entry may have a time-to-live, set by the
+ *     map's default ({@link #ObservableConcurrentHashMap(int, Duration)})
+ *     or per write ({@link #put(Object, Object, Duration)} and the other
+ *     TTL forms). Expired entries are invisible to every read at once and
+ *     are removed lazily: by the write that meets one, by bounded
+ *     maintenance that writers run once per tick (about 268 ms), or by
+ *     {@link #expireNow()}. A standalone map starts no threads. Writes
+ *     without a TTL argument reset the entry's TTL to the default; see
+ *     {@link ExpiringMap} for the full rules.</li>
+ * <li><b>Events.</b> {@link MapListener}s registered for all entries or
+ *     for one key receive inserts, updates and deletes (explicit or
+ *     expired, each expiry exactly once), never reads. They run after the
+ *     bin lock is released ({@link Delivery#SYNC_AFTER_LOCK}, the
+ *     default), under it ({@link Delivery#SYNC_UNDER_LOCK}, strict per-key
+ *     order), or on a factory's dispatcher threads ({@link Delivery#ASYNC}).
+ *     What {@code clear()} reports is set by {@link #setClearEvents}.</li>
+ * <li><b>Cost.</b> A map that never sees a TTL or a listener pays a few
+ *     branches per operation: its nodes carry an extra deadline field
+ *     (8 bytes per entry), and reads, writes and traversals take the JDK
+ *     code paths otherwise.</li>
+ * </ul>
+ *
+ * <p>Differences from {@code ConcurrentHashMap} beyond these additions:
+ * {@link #size}, {@link #isEmpty} and {@link #mappingCount} may count
+ * expired entries not yet removed (they run due maintenance first);
+ * {@code equals} and {@code hashCode} use the live entries only. The
+ * serialized form holds the live entries with their remaining TTLs, not
+ * the listeners.
+ *
+ * <h2>Behaviour inherited from {@code ConcurrentHashMap}</h2>
+ *
+ * <p>The rest of this description is the JDK's, and holds unchanged.
+ *
+ * <p>A hash table supporting full concurrency of retrievals and
  * high expected concurrency for updates. This class obeys the
  * same functional specification as {@link Hashtable}, and
  * includes versions of methods corresponding to each method of
@@ -269,13 +312,13 @@ import jdk.internal.vm.annotation.Stable;
  * <a href="{@docRoot}/java.base/java/util/package-summary.html#CollectionsFramework">
  * Java Collections Framework</a>.
  *
- * @since 1.5
+ * @since 1.5 (as java.util.concurrent.ConcurrentHashMap)
  * @author Doug Lea
  * @param <K> the type of keys maintained by this map
  * @param <V> the type of mapped values
  */
 public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
-    implements ObservableMap<K,V>, Serializable {
+    implements ExpiringMap<K,V>, Serializable {
     @Serial private static final long serialVersionUID = 7249069246763182397L;
 
     /*
@@ -1016,17 +1059,6 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * As {@link #ObservableConcurrentHashMap(int, Duration)}, reading time from
-     * the given ticker (tests use a manual one).
-     *
-     * @param initialCapacity as for {@link #ObservableConcurrentHashMap(int)}
-     * @param defaultTtl a positive TTL, or {@link #EXPIRY_NEVER}
-     * @param ticker the monotonic nanosecond time source
-     * @throws IllegalArgumentException if initialCapacity is negative or
-     *         defaultTtl is zero, negative or {@link #KEEP_TTL}
-     * @throws NullPointerException if defaultTtl or ticker is null
-     */
-    /**
      * For CacheFactory: a validated default TTL code and the factory's
      * ticker and time origin, so all its caches share one tick scale.
      */
@@ -1037,6 +1069,17 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         this.defaultTtl = defaultTtlCode;
     }
 
+    /**
+     * As {@link #ObservableConcurrentHashMap(int, Duration)}, reading time from
+     * the given ticker (tests use a manual one).
+     *
+     * @param initialCapacity as for {@link #ObservableConcurrentHashMap(int)}
+     * @param defaultTtl a positive TTL, or {@link #EXPIRY_NEVER}
+     * @param ticker the monotonic nanosecond time source
+     * @throws IllegalArgumentException if initialCapacity is negative or
+     *         defaultTtl is zero, negative or {@link #KEEP_TTL}
+     * @throws NullPointerException if defaultTtl or ticker is null
+     */
     public ObservableConcurrentHashMap(int initialCapacity, Duration defaultTtl, Ticker ticker) {
         this(initialCapacity, LOAD_FACTOR, 1);
         long ttl = ttlCode(defaultTtl);
@@ -1054,6 +1097,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /**
      * {@inheritDoc}
+     *
+     * <p>Runs due expiry maintenance first; may still count expired
+     * entries that it left for later (it is budgeted).
      */
     public int size() {
         drainIfDue();
@@ -1065,6 +1111,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /**
      * {@inheritDoc}
+     *
+     * <p>Runs due expiry maintenance first; may return false while only
+     * expired entries remain.
      */
     public boolean isEmpty() {
         drainIfDue();
@@ -1656,7 +1705,10 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * Removes all of the mappings from this map.
+     * Removes all of the mappings from this map. What listeners receive
+     * is set by {@link #setClearEvents}: nothing (the default), one
+     * {@code entryDeleted} per removed entry, or one
+     * {@link MapListener#entriesCleared} call.
      */
     public void clear() {
         ListenerSupport ls = listeners;
@@ -3053,6 +3105,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * contain more mappings than can be represented as an int. The
      * value returned is an estimate; the actual count may differ if
      * there are concurrent insertions or removals.
+     * Runs due expiry maintenance first, and may still count expired
+     * entries not yet removed.
      *
      * @return the number of mappings
      * @since 1.8
@@ -3463,15 +3517,6 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      *   key under the bin lock, so copies made by transfer/treeify are
      *   handled.
      */
-
-    /** TTL argument meaning "this entry never expires". */
-    public static final Duration EXPIRY_NEVER = ChronoUnit.FOREVER.getDuration();
-
-    /**
-     * TTL argument meaning "keep the existing entry's deadline"; a new
-     * entry gets the map's default TTL.
-     */
-    public static final Duration KEEP_TTL = Duration.ofSeconds(Long.MAX_VALUE, 999_999_998L);
 
     /** log2 of the tick length in nanoseconds (2^28 ns ~ 268 ms). */
     static final int TICK_SHIFT = 28;
@@ -4730,9 +4775,6 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         return (n < 0L) ? 0L : n;
     }
 
-    /**
-     * Returns a snapshot of this map's expiry counters.
-     */
     /** Mode-D events rejected because a dispatcher queue was full (decision D8). */
     final long rejectedEventCount() {
         java.util.concurrent.atomic.LongAdder r = rejectedEvents;
@@ -4759,6 +4801,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         }
     }
 
+    /**
+     * Returns a snapshot of this map's expiry counters (design §5.6).
+     */
     public ExpiryStats expiryStats() {
         ExpiryWheel<K,V> w;
         if ((w = wheel) == null)

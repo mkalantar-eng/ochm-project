@@ -30,10 +30,10 @@ public final class Demos {
     public static void main(String[] args) throws Exception {
         List<String> which = args.length > 0 ? List.of(args)
             : List.of("sessions", "ratelimit", "readthrough", "dedup", "index", "changefeed");
-        for (String name : which) {
+        for (var name : which) {
             System.out.println("\n=== " + name + " ===");
             // one factory per sample: its own timekeeper and event threads
-            try (CacheFactory f = CacheFactory.create(FactoryConfig.builder().name(name).build())) {
+            try (var f = CacheFactory.create(FactoryConfig.builder().name(name).build())) {
                 switch (name) {
                     case "sessions" -> sessions(f);
                     case "ratelimit" -> rateLimit();
@@ -48,12 +48,12 @@ public final class Demos {
     }
 
     static void sessions(CacheFactory f) throws InterruptedException {
-        SessionStore store = new SessionStore(f, Duration.ofSeconds(2),
+        var store = new SessionStore(f, Duration.ofSeconds(2),
             (s, why) -> say("session of %s ended: %s", s.user(), why));
         var alice = store.login("alice");
         var bob = store.login("bob");
         say("alice and bob logged in; idle timeout 2 s");
-        for (int i = 0; i < 4; i++) {                 // alice keeps clicking, bob does nothing
+        for (var i = 0; i < 4; i++) {                 // alice keeps clicking, bob does nothing
             Thread.sleep(1000);
             say("alice's request %d: session %s", i + 1, store.touch(alice.id()).isPresent() ? "valid" : "GONE");
         }
@@ -63,9 +63,9 @@ public final class Demos {
     }
 
     static void rateLimit() {
-        FixedWindowRateLimiter limiter = new FixedWindowRateLimiter(5, Duration.ofSeconds(1));
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 8; i++)
+        var limiter = new FixedWindowRateLimiter(5, Duration.ofSeconds(1));
+        var sb = new StringBuilder();
+        for (var i = 0; i < 8; i++)
             sb.append(limiter.tryAcquire("api-key-42") ? "ok " : "429 ");
         say("8 requests in one burst, limit 5/s: %s", sb.toString().trim());
     }
@@ -73,16 +73,16 @@ public final class Demos {
     static void readThrough(CacheFactory f) throws InterruptedException {
         Map<String, ProductCatalog.Product> db = new ConcurrentHashMap<>(Map.of(
             "SKU-1", new ProductCatalog.Product("SKU-1", "Espresso machine", new BigDecimal("349.00"))));
-        ProductCatalog catalog = new ProductCatalog(f, sku -> {
+        var catalog = new ProductCatalog(f, sku -> {
             sleep(50);                                 // a slow database
             return Optional.ofNullable(db.get(sku));
         }, Duration.ofSeconds(2), Duration.ofMillis(500));
-        long t0 = System.nanoTime();
+        var t0 = System.nanoTime();
         catalog.find("SKU-1");
-        long miss = System.nanoTime() - t0;
+        var miss = System.nanoTime() - t0;
         t0 = System.nanoTime();
-        for (int i = 0; i < 1000; i++) catalog.find("SKU-1");
-        long hits = (System.nanoTime() - t0) / 1000;
+        for (var i = 0; i < 1000; i++) catalog.find("SKU-1");
+        var hits = (System.nanoTime() - t0) / 1000;
         say("first lookup (database) %d ms; then 1000 lookups at %d ns each; database calls: %d",
             miss / 1_000_000, hits, catalog.loads());
         Thread.sleep(2500);
@@ -91,15 +91,15 @@ public final class Demos {
     }
 
     static void dedup(CacheFactory f) {
-        IdempotentConsumer<String> consumer = new IdempotentConsumer<>(f, Duration.ofMinutes(5),
+        var consumer = new IdempotentConsumer<String>(f, Duration.ofMinutes(5),
             payment -> say("booked %s", payment));
-        for (String id : List.of("m-1", "m-2", "m-1", "m-3", "m-2"))   // the broker redelivers m-1, m-2
+        for (var id : List.of("m-1", "m-2", "m-1", "m-3", "m-2"))   // the broker redelivers m-1, m-2
             consumer.onMessage(id, "payment for " + id);
         say("processed %d, duplicates skipped %d", consumer.processed(), consumer.duplicates());
     }
 
     static void index(CacheFactory f) throws InterruptedException {
-        OrderStore store = new OrderStore(f, Duration.ofSeconds(1));
+        var store = new OrderStore(f, Duration.ofSeconds(1));
         store.save(new OrderStore.Order("o-1", "alice", new BigDecimal("20")));
         store.save(new OrderStore.Order("o-2", "alice", new BigDecimal("35")));
         store.save(new OrderStore.Order("o-3", "bob", new BigDecimal("12")));
@@ -112,7 +112,7 @@ public final class Demos {
     }
 
     static void changeFeed(CacheFactory f) throws InterruptedException {
-        PriceFeedPublisher feed = new PriceFeedPublisher(f, Duration.ofSeconds(1), new PriceFeedPublisher.Sink() {
+        var feed = new PriceFeedPublisher(f, Duration.ofSeconds(1), new PriceFeedPublisher.Sink() {
             public void priceChanged(String symbol, BigDecimal price) { say("-> bus: %s %s", symbol, price); }
             public void delisted(String symbol) { say("-> bus: %s delisted (no quote for 1 s)", symbol); }
         });

@@ -7,7 +7,7 @@ import java.util.function.Consumer;
 import org.ochm.Cache;
 import org.ochm.CacheConfig;
 import org.ochm.CacheFactory;
-import org.ochm.ObservableConcurrentHashMap;
+import org.ochm.ExpiringMap;
 
 /**
  * Exactly-once processing on top of an at-least-once message broker (Kafka,
@@ -62,7 +62,7 @@ public final class IdempotentConsumer<M> {
             throw e;
         }
         // KEEP_TTL: the dedup window counts from the first delivery
-        seen.replace(messageId, State.DONE, ObservableConcurrentHashMap.KEEP_TTL);
+        seen.replace(messageId, State.DONE, ExpiringMap.KEEP_TTL);
         processed.increment();
         return true;
     }

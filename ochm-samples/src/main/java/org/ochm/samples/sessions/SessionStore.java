@@ -60,7 +60,7 @@ public final class SessionStore {
 
     /** Logs a user in: a new session that lives for the idle timeout. */
     public Session login(String user) {
-        Session s = new Session(UUID.randomUUID().toString(), user);
+        var s = new Session(UUID.randomUUID().toString(), user);
         sessions.put(s.id(), s);                       // default TTL = idleTimeout
         return s;
     }
@@ -70,7 +70,7 @@ public final class SessionStore {
      * session never existed, was logged out, or timed out.
      */
     public Optional<Session> touch(String sessionId) {
-        Session s = sessions.get(sessionId);
+        var s = sessions.get(sessionId);
         // setTtl fails if the session expired or was removed after the get:
         // then it is gone, exactly as if the get had missed.
         if (s == null || !sessions.setTtl(sessionId, idleTimeout))
