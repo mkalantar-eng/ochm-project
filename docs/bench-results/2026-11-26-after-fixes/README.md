@@ -1,6 +1,6 @@
 # After the two fixes from the comparison (2026-11-26)
 
-Same machine and settings as `../2026-11-26-cache-comparison-quick`. Interpretation: `docs/expiry-design.md` §10.7.
+Same machine and settings as `../2026-11-26-cache-comparison-quick`. Interpretation: `docs/design-history.md` §10.7.
 
 | File | What |
 |---|---|

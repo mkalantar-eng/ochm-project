@@ -18,9 +18,9 @@ import java.util.regex.Pattern;
  * but as an object, so tests and subsystems can each have their own.
  *
  * <p>Threads belong to the factory, never to a cache: one optional
- * timekeeper thread (design §12.1) serves every cache of the factory and
+ * timekeeper thread (design §11.3) serves every cache of the factory and
  * starts on the first TTL write in any of them; a fixed set of event
- * dispatcher threads ({@link FactoryConfig#eventThreads()}, design §7.5)
+ * dispatcher threads ({@link FactoryConfig#eventThreads()}, design §10.6)
  * delivers {@link Delivery#ASYNC} events of every cache and starts on the
  * first such registration. All stop on {@link #close()}.
  */
@@ -65,7 +65,8 @@ public final class CacheFactory implements AutoCloseable {
      * Caches with an expiry index: the timekeeper's work list. Held by
      * identity: maps are equal when their contents are, so list methods
      * that use equals (contains, remove) could confuse two caches. Added
-     * under the lock of this list; removed with removeIf (atomic).
+     * (addTimed) and removed (destroy) under this list's monitor, so a
+     * cache destroyed while its first TTL write runs is never left on it.
      */
     private final List<ObservableConcurrentHashMap<?,?>> timed = new CopyOnWriteArrayList<>();
     private final Object lifecycle = new Object();
@@ -195,8 +196,11 @@ public final class CacheFactory implements AutoCloseable {
 
     private void destroy(CacheImpl<?,?> c, boolean waitForQueued, boolean discardQueued) {
         caches.remove(c.name(), c);
-        timed.removeIf(m -> m == c);
-        c.markDestroyed(waitForQueued, discardQueued);
+        c.markDestroyed();                  // first: from now on addTimed refuses c
+        synchronized (timed) {              // excludes an addTimed in progress
+            timed.removeIf(m -> m == c);
+        }
+        c.destroy(waitForQueued, discardQueued);
     }
 
     /**
@@ -298,9 +302,18 @@ public final class CacheFactory implements AutoCloseable {
         }
     }
 
-    /** Adds map to the timekeeper's work list once, by identity. */
+    /**
+     * Adds map to the timekeeper's work list once, by identity, unless it
+     * is a destroyed cache. A stale reference to a destroyed cache still
+     * works as a detached map, and its first TTL write must not put it
+     * back on the list, where it would stay until close(). destroy() sets
+     * the flag before it removes the cache under this same lock, so either
+     * this sees the flag or destroy() removes what this added.
+     */
     private void addTimed(ObservableConcurrentHashMap<?,?> map) {
         synchronized (timed) {
+            if (map instanceof CacheImpl<?,?> c && c.isDestroyed())
+                return;
             for (var m : timed)
                 if (m == map)
                     return;

@@ -2,7 +2,7 @@
 
 Ours (`ocm`, `ocmCache`) vs Caffeine 3.3.1 vs Coherence CE 26.1.0-0-0 `LocalCache` (and `jdk` as baseline).
 JDK 25.0.5, 4 CPUs, 2 GB heap; JMH 1 fork, 3x1 s warm-up, 3x1 s measurement. Summary and interpretation:
-`docs/expiry-design.md` §10.6.
+`docs/design-history.md` §10.6.
 
 | File | What |
 |---|---|

@@ -1,6 +1,6 @@
 package org.ochm;
 
-/** When and on which thread a listener receives its events (design §7.3, §7.5). */
+/** When and on which thread a listener receives its events (design §10.3, §10.6). */
 public enum Delivery {
     /**
      * Mode B, the default (decision D7): on the writing thread, right
@@ -17,7 +17,7 @@ public enum Delivery {
      */
     SYNC_UNDER_LOCK,
     /**
-     * Mode D: on one of the factory's dispatcher threads (design §7.5).
+     * Mode D: on one of the factory's dispatcher threads (design §10.6).
      * Requires a map created by a {@code CacheFactory}.
      * <ul>
      * <li>Events of one key of one cache are delivered in the order of the

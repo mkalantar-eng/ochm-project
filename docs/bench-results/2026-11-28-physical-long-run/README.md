@@ -5,7 +5,7 @@ JMH 1.37, `-Xms2g -Xmx2g`. Caffeine 3.3.1, Coherence CE 26.1.0-0-0. Code: commit
 including index compaction, the no-TTL traversal loop and the get-first pre-check). Same stages and
 settings as the VM run in `../2026-11-26-long-run/`, except that multi-threaded benchmarks now use 8
 threads (the VM had 4 CPUs). Ran 09:59–12:30; no errors, no OOM, no hung forks.
-Interpretation: `docs/expiry-design.md` §10.12.
+Interpretation: `docs/design-history.md` §10.12.
 
 In the files, `ocm` is our map and `ocmCache` our CacheFactory cache. In the standard table the column
 for our map is `ochm`.
@@ -80,7 +80,7 @@ Coherence 79.2 without expiry, 119.7–122.5 with expiry. Identical to the VM ru
 ## After the stress-test fixes (`after-stress-fixes/`)
 
 The stress test (module `ochm-tests-stress`) then found two defects under full-speed put+remove churn:
-a compaction sweep that could not finish, and an intake with no limit (design §5.7 "compaction credit",
+a compaction sweep that could not finish, and an intake with no limit (`docs/design-history.md` §5.7 "compaction credit",
 §5.8, §10.12). The write-path benchmarks were rerun on the fixed code, same settings.
 
 *ops/µs, HIGHER is better; 3 forks, ± 99.9 % error*

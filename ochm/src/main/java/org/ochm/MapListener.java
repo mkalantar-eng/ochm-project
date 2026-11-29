@@ -3,14 +3,14 @@ package org.ochm;
 import java.util.EventListener;
 
 /**
- * Receives change events from an {@link ObservableMap} (design §7).
+ * Receives change events from an {@link ObservableMap} (design §10).
  * Shaped like Coherence's {@code MapListener}, but not bound to its
  * names or semantics (decision D4). All methods default to doing nothing.
  *
  * <p>Events are fired for writes (inserts and updates), explicit removals
  * and expiry; never for reads. An expiry arrives as
  * {@link #entryDeleted} with {@link MapEvent#isExpired()} true, when the
- * entry is physically removed (design §5.5), exactly once per entry.
+ * entry is physically removed (design §9.7), exactly once per entry.
  *
  * <p>Exceptions thrown by a listener are logged and never break the map
  * operation.

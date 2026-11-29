@@ -6,7 +6,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 
 /**
- * Mode D (design §7.5): T dispatcher threads per {@link CacheFactory},
+ * Mode D (design §10.6): T dispatcher threads per {@link CacheFactory},
  * shared by all its caches. Each thread owns one bounded MPSC queue (a
  * "lane"). A write's events are routed to lane
  * {@code hash(cache, key) % T} and enqueued under the bin lock, so the
@@ -169,7 +169,7 @@ final class EventDispatcher {
         }
     }
 
-    /** Lane for a key of a cache: per-cache, per-key routing (design §7.5). */
+    /** Lane for a key of a cache: per-cache, per-key routing (design §10.6). */
     int laneFor(int cacheSeed, Object key) {
         var h = (key.hashCode() ^ cacheSeed) * 0x9E3779B9;
         h ^= h >>> 16;

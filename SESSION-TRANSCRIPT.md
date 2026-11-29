@@ -1139,13 +1139,98 @@ Committed.
 
 **Checks:** 87 unit, 19 sample and 4 stress tests pass. Quick `Ttl.getHit` unchanged: ocm 23.1, ocmCache 94.6 ops/µs (higher is better).
 
-Committed on request (*"update session transacript and commit everything"*), with this transcript. Not pushed.
+Committed on request (*"update session transacript and commit everything"*), with this transcript, as 8fedeb8, and pushed (*"push it"*).
+
+---
+
+## 47. Architecture and design document
+
+*"now i want you to rewrite expiry design doc as architecture and design doc. start with main concept and features or conccurentmap in java 25 then explain in simple and clear terms chm design principles and features. next state our goal then go deeply in OCHM architecture and design step-by-step with a rational behind every decision. in fact i want you to clearly explain the path from CHM to OCHM"*
+
+**New `docs/architecture.md`**, written from the current code (not from the old plan). It has four parts:
+- **Part I:**
+  - §1: `ConcurrentMap` in Java 25: its contract, the atomic operations, iteration, the two JDK implementations, and the platform changes that matter (JEP 491, compact headers);
+  - §2: how CHM works, in plain terms, ending in ten principles (P1–P10) that OCHM must keep.
+- **Part II, §3:** features, requirements R1–R9 with reasons, the rule ("reads observe; writes and maintenance mutate"), non-goals, and why fork rather than wrap.
+- **Part III, §4–§13:** the path from CHM to OCHM in ten steps. Each step gives what CHM has, the problem, the decision, why, and what it costs:
+  - §4 ticks; §5 the node fields; §6 reads that hide; §7 writes that treat expired entries as absent (and the untimed fast paths); §8 the expiry index;
+  - §9 maintenance without threads (shared expiry, compaction, back-pressure); §10 events and the three delivery modes; §11 `CacheFactory` and the timekeeper;
+  - §12 the interface chain; §13 serialization and the edges.
+- **Part IV, §14–§19:**
+  - §14: the architecture in one picture, the life of one entry, the threads;
+  - §15: measurements, with legends;
+  - §16: the tests and mutation checks;
+  - §17: the decision register;
+  - §18: what is left out;
+  - §19: what came from which system.
+
+**The old document** was renamed `docs/design-history.md` with `git mv`, unchanged except for a note at the top. It keeps the source-reading notes, the phase status and every measurement. This transcript (§1–46) and the `docs/bench-results/` READMEs cite its section numbers; the READMEs now name the new file.
+
+**References:**
+- every `design §N` comment in the code now points at `architecture.md` (54 section references and 2 file references in 16 Java files, remapped by a script that stops on an unmapped section);
+- every internal `§` reference in the new document resolves;
+- the README links both documents.
+
+**Two doc errors fixed along the way:**
+- `ExpiringMap` said an entry becomes invisible "between one and two ticks" after its TTL. In fact it becomes invisible at the first tick boundary at or after the TTL, so at most one tick late (`deadlineAt` and `tickAt`; `entryIsNeverHiddenBeforeItsTtlAndAtMostOneTickAfter`).
+- A javadoc comment for `destroy()` sat on the constant `DESTROY_FLUSH_NANOS`, together with its `@SuppressWarnings`. Both are back on the method, and the constant has its own comment.
+
+**Checks:** 87 unit, 19 sample and 4 stress tests pass; `javadoc -Xdoclint:all` reports no errors.
+
+---
+
+## 48. Developer manual
+
+*"now write a developer manual markdown doc that explain OCHM API, example of its usage, best practices to have multiple fast and scalable in-process caches and OCHM usage pitfalls"*
+
+**New `docs/developer-manual.md`**, for users of the library (the internals stay in `architecture.md`):
+- §1 getting started: requirements, the four `--add-exports` flags with the exact error when they are missing, where to set them (Maven, Gradle, the JAR manifest, `JDK_JAVA_OPTIONS`, the IDE), and a first map and cache;
+- §2 the types, and standalone map against factory cache;
+- §3 expiry:
+  - TTL values;
+  - what every operation does to the TTL;
+  - when an entry becomes invisible and when it is removed;
+  - the maintenance hooks;
+- §4 events:
+  - listener methods and event accessors;
+  - registration;
+  - choosing a delivery mode;
+  - what is reported, and rejected events;
+  - a table of which thread runs a listener;
+- §5 `CacheFactory`: every `FactoryConfig` and `CacheConfig` option with its default, schemes, the lifecycle, and statistics with what to watch;
+- §6 eight recipes from the samples (read-through, sessions, rate limiter, dedup, secondary index, change feed), plus futures for slow loads and testing with a manual clock;
+- §7 best practices for many caches: structure, reads, writes, TTL choice (with jitter), listeners, memory, tuning, and a checklist;
+- §8 33 pitfalls (expiry, events, factory and caches, map semantics);
+- §9 a quick reference.
+
+**Checked against the code:**
+- all snippets were compiled and run in a scratch program;
+- five stated behaviours were confirmed by running them: double delivery to a listener registered in two scopes, `put(…, ZERO)` deleting, `merge` resetting the TTL, `MANUAL` reads keeping the old tick until `runTimekeeper()`, and a destroyed cache's old reference still working, detached;
+- the missing-flag error text was captured from a real run;
+- every internal `§` reference resolves.
+
+The README and `architecture.md` link the manual.
+
+**Defect found while writing pitfall 8.24:** a destroyed cache that had no expiry index rejoins the factory's timekeeper list on its first TTL write through a stale reference (`wheelCreated` does not check `isDestroyed()`). It then stays on the list until the factory closes: a small leak, plus needless drains. Reproduced with a scratch program (list size 0 after destroy, 1 after the write).
+
+**Fixed on request** (*"yes fix it with a regression test"*):
+- **The refusal:** `addTimed` refuses a destroyed cache.
+- **The race:** `destroy` now marks the cache destroyed **before** removing it from the list, and does the removal under the list's monitor, the same one `addTimed` holds. A destroy racing the first TTL write therefore always ends with the cache off the list. `CacheImpl.markDestroyed()` now only sets the flag; the factory then calls `destroy(...)`.
+- **New tests:**
+  - `timekeeperDoesNotTakeOnADestroyedCache`: deterministic, `MANUAL` mode, no caller fallback. It covers a destroyed cache without an index (first TTL write after the destroy) and one with an index, against a live control cache;
+  - `destroyRacingTheFirstTtlWriteLeavesNothingOnTheTimekeeper`: 1000 rounds of the write and the destroy started together.
+
+  The deterministic test failed on the old code; with only the new check removed, both fail.
+- **Docs:** architecture §11.3 and §16, and pitfall 8.24, were updated.
+- **Checks:** 89 unit, 19 sample and 4 stress tests pass.
+
+§47 and §48 committed together on request (*"update session transcript and commit everything"*), with this transcript. Not pushed.
 
 ---
 
 ## Appendix: open items at the end of the session
 
-- Everything through §46 is committed. The rewritten history (without the session log) was force-pushed by the user: `origin/master` is at 233f44b; §46 is not pushed yet.
+- Everything through §48 is committed. §47–48 are not pushed yet: `origin/master` is at 8fedeb8 (§46). The rewritten history (without the session log) was force-pushed by the user before that.
 - Decision pending from the user: `TimedNode` (c).
 - Through §42:
   - steps 1–2 (§37);

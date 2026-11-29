@@ -6,7 +6,7 @@ import java.util.Objects;
 /** Configuration of a {@link CacheFactory}. */
 public final class FactoryConfig {
 
-    /** How the factory keeps time for its caches (design §12.1). */
+    /** How the factory keeps time for its caches (design §11.3). */
     public enum TimekeeperMode {
         /**
          * One daemon thread per factory (the default): a cached tick for
@@ -63,7 +63,7 @@ public final class FactoryConfig {
     public CacheConfig<?,?> defaultCacheConfig() { return defaultCacheConfig; }
     /**
      * Mode-D dispatcher threads, shared by all caches of the factory and
-     * started on the first {@link Delivery#ASYNC} registration (design §7.5).
+     * started on the first {@link Delivery#ASYNC} registration (design §10.6).
      * Default {@code min(4, max(1, NCPU/2))}.
      */
     public int eventThreads() { return eventThreads; }

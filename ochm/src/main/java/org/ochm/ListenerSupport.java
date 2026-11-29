@@ -185,7 +185,7 @@ final class ListenerSupport {
     }
 
     /*
-     * Mode B flattening (design §7.3): if a listener writes to a map, the
+     * Mode B flattening (design §10.5): if a listener writes to a map, the
      * events of that write are appended to this thread's queue and
      * delivered after the current listener returns, never recursively.
      *

@@ -117,7 +117,7 @@ class ExpiryTest {
         assertThrows(NullPointerException.class, () -> map(null));
     }
 
-    // ---- already-past TTL (design §6.1)
+    // ---- already-past TTL (design §7.2)
 
     @Test
     void zeroTtlRemovesAndNeverInserts() {
@@ -139,7 +139,7 @@ class ExpiryTest {
         assertEquals(2, m.expiryStats().expiredCount());
     }
 
-    // ---- writes that meet an expired entry treat it as absent (design §5.1)
+    // ---- writes that meet an expired entry treat it as absent (design §7.1)
 
     @Test
     void writesTreatExpiredEntriesAsAbsent() {
@@ -274,7 +274,7 @@ class ExpiryTest {
         assertTrue(m.setTtl("k", Duration.ofSeconds(1)));
         ticker.advance(Duration.ofSeconds(2));
         assertNull(m.get("k"));                   // hidden on time
-        assertEquals(0, m.expireNow());           // removal waits for the old slot (design §4.2)
+        assertEquals(0, m.expireNow());           // removal waits for the old slot (design §8.4)
         ticker.advance(Duration.ofMinutes(11));
         assertEquals(1, m.expireNow());
         assertEquals(0, m.mappingCountNoDrain());
@@ -290,7 +290,7 @@ class ExpiryTest {
         }
         assertEquals("v", m.get("k"));
         ticker.advance(Duration.ofMinutes(2));
-        assertNull(m.get("k"));                   // an expired hit also drains (design §5.2)
+        assertNull(m.get("k"));                   // an expired hit also drains (design §9.1)
         m.expireNow();
         assertEquals(1, m.expiryStats().expiredCount());
         assertEquals(0, m.mappingCountNoDrain());
@@ -339,7 +339,7 @@ class ExpiryTest {
         assertEquals(Long.MAX_VALUE, m.nextExpiryDelay(TimeUnit.NANOSECONDS));
     }
 
-    // ---- node copies: resize and tree bins (validate by key, design §4.4)
+    // ---- node copies: resize and tree bins (validate by key, design §8.5)
 
     @Test
     void entriesSurviveResizeAndStillExpire() {

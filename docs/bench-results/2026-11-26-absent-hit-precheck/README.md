@@ -1,6 +1,6 @@
 # Lock-free pre-check for putIfAbsent / computeIfAbsent hits (2026-11-26)
 
-Interpretation: `docs/expiry-design.md` §10.11. `./bench.sh --pollute`, 2 forks, 4 threads.
+Interpretation: `docs/design-history.md` §10.11. `./bench.sh --pollute`, 2 forks, 4 threads.
 
 | File | What |
 |---|---|

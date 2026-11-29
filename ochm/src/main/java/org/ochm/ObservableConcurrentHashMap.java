@@ -86,7 +86,7 @@ import jdk.internal.vm.annotation.Stable;
  * A fork of the JDK 25 {@link java.util.concurrent.ConcurrentHashMap}
  * that adds <b>per-entry expiry</b> ({@link ExpiringMap}) and <b>change
  * events</b> ({@link ObservableMap}) while keeping its lock-free reads and
- * per-bin locking (design: {@code docs/expiry-design.md}). Program against
+ * per-bin locking (design: {@code docs/architecture.md}). Program against
  * {@link ExpiringMap}, {@link ObservableMap} or {@link java.util.concurrent.ConcurrentMap};
  * use {@link CacheFactory} for several named caches that share a
  * timekeeper and event threads.
@@ -1165,7 +1165,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /**
      * Read-path expiry check. An expired hit already paid for the clock
-     * read, so it also offers to run maintenance (design §5.2).
+     * read, so it also offers to run maintenance (design §9.1).
      */
     private boolean expiredOnRead(int d) {
         int nowTick = tickForRead();
@@ -1329,7 +1329,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      */
     final V putVal(K key, V value, boolean onlyIfAbsent, long ttlCode) {
         if (key == null || value == null) throw new NullPointerException();
-        if (ttlCode == TTL_EXPIRED)       // already-past TTL: never inserts (design §6.1)
+        if (ttlCode == TTL_EXPIRED)       // already-past TTL: never inserts (design §7.2)
             return onlyIfAbsent ? get(key) : removeExpiredReturning(key);
         int hash = spread(key.hashCode());
         WriteOp op = beginWrite(key, ttlCode);
@@ -1579,7 +1579,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * that has expired counts as absent: it is unlinked (counted as
      * expired) and the operation does nothing else. A replacement with
      * an already-past TTL removes the entry instead. asExpiry reports a
-     * removal as DELETED(EXPIRED) (already-past TTLs, design §7.2).
+     * removal as DELETED(EXPIRED) (already-past TTLs, design §10.2).
      */
     final V replaceNode(Object key, V value, Object cv, long ttlCode,
                         boolean asExpiry) {
@@ -1821,7 +1821,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         }
     }
 
-    // ---------------- Listener registration (design §7)
+    // ---------------- Listener registration (design §10)
 
     /**
      * Registers a listener for every entry, with standard events (old and
@@ -2297,7 +2297,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         V v;
         if (value == null)
             throw new NullPointerException();
-        if ((v = get(key)) != null)    // lock-free hit, outside the big putVal (design §10.11)
+        if ((v = get(key)) != null)    // lock-free hit, outside the big putVal (design §7.4)
             return v;
         return putVal(key, value, true);
     }
@@ -2455,7 +2455,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (key == null || mappingFunction == null)
             throw new NullPointerException();
         V v;
-        if ((v = get(key)) != null)    // lock-free hit, as for putIfAbsent (design §10.11)
+        if ((v = get(key)) != null)    // lock-free hit, as for putIfAbsent (design §7.4)
             return v;
         int h = spread(key.hashCode());
         WriteOp op = beginWrite(key, TTL_DEFAULT);
@@ -3500,7 +3500,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /* ---------------- Expiry support -------------- */
 
     /*
-     * Design: docs/expiry-design.md. Summary:
+     * Design: docs/architecture.md. Summary:
      *
      * - Each node carries an int deadline in ticks of 2^28 ns (~268 ms),
      *   counted from expiryOrigin; 0 means "never". Deadlines are rounded
@@ -3529,14 +3529,14 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /** Wheel slots; one revolution = 4096 ticks ~ 18 minutes. */
     static final int WHEEL_SLOTS = 4096;
-    /** Default drain budget: wheel nodes visited per run (design §5.3). */
+    /** Default drain budget: wheel nodes visited per run (design §9.2). */
     static final int DRAIN_NODE_BUDGET = 1024;
     /** Default drain budget: nanoseconds per run, checked every 16 nodes. */
     static final long DRAIN_TIME_BUDGET = 1_000_000L;
 
     /** Minimum index garbage (nodes) before a compaction sweep starts. */
     static final int COMPACT_SLACK = 4096;
-    /** Intake nodes per stripe above which a writer drains or waits (design §5.8). */
+    /** Intake nodes per stripe above which a writer drains or waits (design §9.5). */
     static final int INTAKE_BACKLOG = 1 << 14;
     /** Longest a writer waits for another thread's drain under back-pressure. */
     static final long INTAKE_WAIT_NANOS = 1_000_000L;
@@ -3619,7 +3619,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /**
      * Per-operation expiry context, computed with one clock read
-     * (design §3.2). nowTick is 0 when the map has no TTLs and the
+     * (design §4). nowTick is 0 when the map has no TTLs and the
      * operation sets none: then no node can be expired and nothing
      * needs indexing.
      */
@@ -3627,7 +3627,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         int nowTick;        // 0 = untimed operation
         int deadline;       // deadline for entries this operation writes
         boolean keep;       // KEEP_TTL: updates keep the existing deadline
-        // events (design §7); ls == null: nobody listens, nothing recorded
+        // events (design §10); ls == null: nobody listens, nothing recorded
         ListenerSupport ls;
         Object key;
         Object expiredOld;  // value of an expired entry this operation removed or reused
@@ -3844,7 +3844,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /**
      * Sets e's deadline (before its new value, under the bin lock) with a
      * volatile store, skipping redundant writes. The volatile store orders
-     * it before the later read of nextExpiry in file() (design §4.1).
+     * it before the later read of nextExpiry in file() (design §8.3).
      */
     static void setDeadline(Node<?,?> e, int d) {
         if (e.deadline != d)
@@ -3906,7 +3906,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * Back-pressure (design §5.8): the caller's intake stripe holds more
+     * Back-pressure (design §9.5): the caller's intake stripe holds more
      * than INTAKE_BACKLOG nodes, so writers are outpacing the single
      * drainer and the intake would grow without bound. Runs a drain
      * (which empties every stripe) or, if another thread is draining,
@@ -3935,7 +3935,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /**
      * Drainer: removes n from the index ("clear, then re-check", design
-     * §4.1). A writer that set a deadline meanwhile either sees the
+     * §8.3). A writer that set a deadline meanwhile either sees the
      * cleared link and files n itself, or is seen here.
      */
     private void unindex(Node<K,V> n) {
@@ -3973,7 +3973,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * One timekeeper pass over this map (design §12.1): drains if a tick
+     * One timekeeper pass over this map (design §11.3): drains if a tick
      * passed or a previous drain left work, unless a caller is draining.
      *
      * @return true if due work is left (the timekeeper loops again)
@@ -3996,6 +3996,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         return ((c = cachedClock) != null) ? c.tick : tickAt(ticker.read());
     }
 
+    /** Longest a destroy (or the factory's close) waits for queued mode-D events. */
+    static final long DESTROY_FLUSH_NANOS = 5_000_000_000L;
+
     /**
      * For CacheFactory: clears without per-entry events, tells listeners
      * once (cacheDestroyed), and drops them. Queued mode-D events are
@@ -4004,8 +4007,6 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * caches) they are left to the dispatcher.
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    static final long DESTROY_FLUSH_NANOS = 5_000_000_000L;
-
     final void destroy(boolean waitForQueued, boolean discardQueued) {
         if (discardQueued)
             eventsDiscarded = true;              // before anything else: stop async delivery
@@ -4224,7 +4225,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /**
      * Drainer: drops index references that can no longer expire anything
-     * (design §5.7, "index compaction"). Removal does not unlink a node
+     * (design §9.4, "index compaction"). Removal does not unlink a node
      * from the wheel (the lists are singly linked and owned by the
      * drainer), so a removed node, with its key and value, stays indexed
      * until its deadline: under put/remove churn with long TTLs the index
@@ -4802,7 +4803,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * Returns a snapshot of this map's expiry counters (design §5.6).
+     * Returns a snapshot of this map's expiry counters (design §9.6).
      */
     public ExpiryStats expiryStats() {
         ExpiryWheel<K,V> w;
@@ -4850,7 +4851,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         /**
          * Due nodes handed off by the drainer, waiting for expireKey:
          * a Treiber stack of batches that any thread may pop (design
-         * §5.3 "shared expiry"). Lets writers share the expensive part
+         * §9.3 "shared expiry"). Lets writers share the expensive part
          * of expiry, so its throughput grows with the writers.
          */
         volatile DueBatch due;
@@ -5744,7 +5745,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         /**
          * Advances if possible, returning next valid node, or null if none.
          * A map without TTL entries (expiry tick snapshot 0) takes the
-         * unmodified JDK loop (design §10.10).
+         * unmodified JDK loop (design §6.2).
          */
         final Node<K,V> advance() {
             return (expiryTick == 0) ? advanceAll() : advanceLive();
@@ -5781,7 +5782,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             }
         }
 
-        /** As advanceAll, skipping expired entries (reads only hide, design §5.1). */
+        /** As advanceAll, skipping expired entries (reads only hide, design §6.2). */
         private Node<K,V> advanceLive() {
             Node<K,V> e;
             if ((e = next) != null)
@@ -5791,7 +5792,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 if (e != null) {
                     if (!expiredAt(e.deadline, expiryTick))
                         return next = e;
-                    e = e.next;         // skip an expired entry (reads only hide, design §5.1)
+                    e = e.next;         // skip an expired entry (reads only hide, design §6.2)
                     continue;
                 }
                 if (baseIndex >= baseLimit || (t = tab) == null ||
@@ -7355,7 +7356,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
          * Same as Traverser version. A map without TTL entries (expiry
          * tick snapshot 0) takes the unmodified JDK loop: an expiry check
          * per node, even one that short-circuits, costs up to 30 % in
-         * tight bulk reductions (design §10.10).
+         * tight bulk reductions (design §6.2).
          */
         final Node<K,V> advance() {
             return (expiryTick == 0) ? advanceAll() : advanceLive();
@@ -7392,7 +7393,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             }
         }
 
-        /** As advanceAll, skipping expired entries (reads only hide, design §5.1). */
+        /** As advanceAll, skipping expired entries (reads only hide, design §6.2). */
         private Node<K,V> advanceLive() {
             Node<K,V> e;
             if ((e = next) != null)
@@ -7402,7 +7403,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 if (e != null) {
                     if (!expiredAt(e.deadline, expiryTick))
                         return next = e;
-                    e = e.next;         // skip an expired entry (reads only hide, design §5.1)
+                    e = e.next;         // skip an expired entry (reads only hide, design §6.2)
                     continue;
                 }
                 if (baseIndex >= baseLimit || (t = tab) == null ||

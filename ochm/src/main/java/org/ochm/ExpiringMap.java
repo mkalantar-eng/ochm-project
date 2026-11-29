@@ -5,7 +5,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.concurrent.TimeUnit;
 
 /**
- * An {@link ObservableMap} whose entries can expire (design §5, §6). Each
+ * An {@link ObservableMap} whose entries can expire (design §4–§9). Each
  * entry has its own time-to-live, counted from its last write
  * (expire-after-write); the map has a default TTL, which may be
  * {@link #EXPIRY_NEVER}. Implemented by {@link ObservableConcurrentHashMap}
@@ -16,9 +16,10 @@ import java.util.concurrent.TimeUnit;
  * <ul>
  * <li>Deadlines are kept in ticks of 2<sup>28</sup> ns (about 268 ms) and
  *     rounded up: an entry is never treated as expired before its TTL has
- *     passed, and becomes invisible between one and two ticks after (on a
- *     factory cache, reads use the timekeeper's cached tick, so a delayed
- *     timekeeper can make that later, never earlier).</li>
+ *     passed, and becomes invisible at the first tick boundary at or after
+ *     that, so at most one tick late (on a factory cache, reads use the
+ *     timekeeper's cached tick, which can add up to one clock interval, or
+ *     more if the timekeeper is delayed; never earlier).</li>
  * <li>An expired entry is invisible at once to every read ({@code get},
  *     {@code containsKey}, iteration, bulk operations), and every write
  *     treats it as absent.</li>
@@ -151,6 +152,6 @@ public interface ExpiringMap<K,V> extends ObservableMap<K,V> {
      */
     long nextExpiryDelay(TimeUnit unit);
 
-    /** Returns a snapshot of this map's expiry counters (design §5.6). */
+    /** Returns a snapshot of this map's expiry counters (design §9.6). */
     ExpiryStats expiryStats();
 }

@@ -1,6 +1,6 @@
 # reduceValuesSequential at 1 K: profiling and fix (2026-11-26)
 
-Interpretation: `docs/expiry-design.md` §10.10. 2 forks x 5 x 1 s, untimed maps (no TTL entries).
+Interpretation: `docs/design-history.md` §10.10. 2 forks x 5 x 1 s, untimed maps (no TTL entries).
 
 | File | What |
 |---|---|

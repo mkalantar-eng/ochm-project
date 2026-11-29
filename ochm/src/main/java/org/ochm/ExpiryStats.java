@@ -1,7 +1,7 @@
 package org.ochm;
 
 /**
- * A snapshot of a map's expiry counters (design §5.6).
+ * A snapshot of a map's expiry counters (design §9.6).
  *
  * @param expiredCount          entries physically removed because they expired,
  *                              by a write that found them or by a drain

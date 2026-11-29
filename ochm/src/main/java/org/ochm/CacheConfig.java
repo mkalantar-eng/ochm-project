@@ -55,7 +55,7 @@ public final class CacheConfig<K,V> {
     public Delivery defaultDelivery() { return defaultDelivery; }
     /** The number of expiry wheel slots (a power of two). */
     public int wheelSlots() { return wheelSlots; }
-    /** Index nodes visited per maintenance run (design §5.3). */
+    /** Index nodes visited per maintenance run (design §9.2). */
     public int drainNodeBudget() { return drainNodeBudget; }
     /** Time per maintenance run; zero means no time limit. */
     public Duration drainTimeBudget() { return drainTimeBudget; }
@@ -151,7 +151,7 @@ public final class CacheConfig<K,V> {
             return this;
         }
 
-        /** Index nodes visited per maintenance run (default 1024, design §5.3). */
+        /** Index nodes visited per maintenance run (default 1024, design §9.2). */
         public Builder<K,V> drainNodeBudget(int n) {
             if (n <= 0) throw new IllegalArgumentException("drainNodeBudget <= 0");
             this.drainNodeBudget = n;

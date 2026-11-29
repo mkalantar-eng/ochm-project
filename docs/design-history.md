@@ -1,4 +1,16 @@
-# Entry expiry and map events for the CHM fork — design
+# Entry expiry and map events for the CHM fork — design history
+
+> **This is the original design document and development log, kept as a record.** The current
+> design is described in [`architecture.md`](architecture.md). This file keeps what that document
+> only summarizes:
+> - the source-reading notes on other caches (§2);
+> - the phase-by-phase implementation status (§10.1–§10.5, §10.13);
+> - every measurement, with its analysis (§10.6–§10.12).
+>
+> Some early sections describe plans that changed. Examples: the `ExpiryScheduler` (§5.4) was not
+> built, and the `Cache` sketch in §11 predates the interface chain. `SESSION-TRANSCRIPT.md` §1–46
+> and the `docs/bench-results/` READMEs cite this file's section numbers. The file was named
+> `expiry-design.md` until 2026-11-29.
 
 Status: **decisions confirmed (§13)**; phase 1 (expiry core) implemented on branch `expiry-events` (§10.1). Base: `switchx.research.ConcurrentHashMap` (JDK 25 CHM fork, branch `perf-benchmarks`), **renamed `switchx.research.ObservableConcurrentHashMap` on 2026-11-26** so it no longer shares its simple name with `java.util.concurrent.ConcurrentHashMap`; earlier sections keep the old name where they describe history.
 

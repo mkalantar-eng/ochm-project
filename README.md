@@ -11,7 +11,7 @@ and event threads.
 | [`ochm-samples`](ochm-samples) | Real-world usage samples (`org.ochm.samples`), each with a test and a live demo (`ochm-samples/run.sh`). |
 | [`ochm-tests-jmh`](ochm-tests-jmh) | JMH benchmarks and runners (`org.ochm.bench`): ochm against the JDK map, Caffeine 3.3.1 and Coherence CE 26.1, expiry churn, memory per entry (`ochm-tests-jmh/bench.sh`). |
 | [`ochm-tests-stress`](ochm-tests-stress) | Randomized multi-threaded stress tests: per-thread models, event shadows for every delivery mode, `clear()` races, expiry-index and intake bounds under full-speed churn. 6 s per test in a normal build; `-Dstress.seconds=600` for a long run. |
-| [`docs`](docs) | Design document (`docs/expiry-design.md`; §14 is a plain-language summary) and benchmark results (`docs/bench-results/`). |
+| [`docs`](docs) | Developer manual (`docs/developer-manual.md`: API, recipes, best practices, pitfalls), architecture and design (`docs/architecture.md`: from `ConcurrentMap` and CHM to OCHM, step by step, with the reason for every decision), the original design notes and measurement log (`docs/design-history.md`), and benchmark results (`docs/bench-results/`). |
 
 ## Build
 
@@ -26,7 +26,7 @@ ochm-tests-jmh/bench.sh --quick   # a quick benchmark pass (see the script heade
 
 ## API at a glance
 
-Program against the interfaces: `ObservableMap` (listeners) ← `ExpiringMap` (TTLs, `expireNow`, `expiryStats`) ← `Cache` (a named cache from a `CacheFactory`). All extend `java.util.concurrent.ConcurrentMap`. The class `ObservableConcurrentHashMap` is needed only to construct a standalone map and for the JDK's parallel bulk operations. Details: design doc §6.3.
+Program against the interfaces: `ObservableMap` (listeners) ← `ExpiringMap` (TTLs, `expireNow`, `expiryStats`) ← `Cache` (a named cache from a `CacheFactory`). All extend `java.util.concurrent.ConcurrentMap`. The class `ObservableConcurrentHashMap` is needed only to construct a standalone map and for the JDK's parallel bulk operations. Details: `docs/architecture.md` §12. Usage, recipes and pitfalls: `docs/developer-manual.md`.
 
 ```java
 ExpiringMap<String, Session> sessions = new ObservableConcurrentHashMap<>(1024, Duration.ofMinutes(30));

@@ -53,9 +53,14 @@ final class CacheImpl<K,V> extends ObservableConcurrentHashMap<K,V> implements C
         addKeyListener(listener, key, false, config.defaultDelivery());
     }
 
-    void markDestroyed(boolean waitForQueued, boolean discardQueued) {
+    /**
+     * Marks this cache destroyed. The factory calls it before taking the
+     * cache off its timekeeper list, so that a later first TTL write
+     * through a stale reference cannot put it back (CacheFactory.addTimed);
+     * the factory then releases the contents with destroy(...).
+     */
+    void markDestroyed() {
         destroyed = true;
-        destroy(waitForQueued, discardQueued);
     }
 
     /** Caches belong to their factory; copy into a plain map to serialize contents. */

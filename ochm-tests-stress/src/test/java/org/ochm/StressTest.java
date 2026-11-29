@@ -405,7 +405,7 @@ class StressTest {
     /**
      * The leak found by the long benchmark run: put+remove churn with a long
      * TTL, from every thread at full speed. Neither the expiry index (index
-     * compaction, design §5.7) nor the intake (back-pressure, §5.8) may grow
+     * compaction, design §9.4) nor the intake (back-pressure, §9.5) may grow
      * with the number of removals; both must stay within a constant of the
      * live entry count however fast the writers run.
      */

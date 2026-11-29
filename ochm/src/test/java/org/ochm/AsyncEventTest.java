@@ -17,7 +17,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
-/** Mode D: delivery on the factory's dispatcher threads (design §7.5, D8). */
+/** Mode D: delivery on the factory's dispatcher threads (design §10.6, D8). */
 class AsyncEventTest {
 
     static final Duration WAIT = Duration.ofSeconds(10);

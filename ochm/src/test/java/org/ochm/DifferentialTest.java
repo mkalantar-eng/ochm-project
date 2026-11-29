@@ -14,7 +14,8 @@ import org.junit.jupiter.api.Test;
 /**
  * Random single-threaded operation sequences applied to the fork and to
  * java.util.concurrent.ConcurrentHashMap must give identical results
- * (design §9: "TTLs disabled / long default TTL: behaviour identical").
+ * without TTLs, with a long default TTL, and with mixed never-expiring
+ * entries (design §16).
  * Keys collide on purpose so chains, tree bins and resizes all occur.
  */
 class DifferentialTest {

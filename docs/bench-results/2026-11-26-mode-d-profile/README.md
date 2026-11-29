@@ -1,6 +1,6 @@
 # Mode D vs Caffeine's async listener: profiling and fixes (2026-11-26)
 
-Same machine as the long run, which turned out to be a VMware guest (4 vCPUs on an i7-7700K). Interpretation: `docs/expiry-design.md` §10.9.
+Same machine as the long run, which turned out to be a VMware guest (4 vCPUs on an i7-7700K). Interpretation: `docs/design-history.md` §10.9.
 
 | File | What |
 |---|---|

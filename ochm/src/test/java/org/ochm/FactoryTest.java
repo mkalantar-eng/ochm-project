@@ -11,6 +11,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -269,6 +270,56 @@ class FactoryTest {
         f.runTimekeeper();
         assertEquals(1, b.expiryStats().expiredCount(), "b not drained by the timekeeper");
         assertEquals(1, c.expiryStats().expiredCount(), "c not drained by the timekeeper");
+    }
+
+    @Test
+    void timekeeperDoesNotTakeOnADestroyedCache() {
+        // A stale reference to a destroyed cache still works as a detached map. Its
+        // first TTL write creates its expiry index, which must not put it back on the
+        // factory's timekeeper list: it would stay there, drained, until close().
+        var f = factory(FactoryConfig.TimekeeperMode.MANUAL, false);   // no caller drains
+        Cache<String,Integer> stale = f.getCache("untimed");
+        Cache<String,Integer> timed = f.getCache("timed", ttl(Duration.ofSeconds(1)));
+        Cache<String,Integer> live = f.getCache("live", ttl(Duration.ofSeconds(1)));
+        stale.put("a", 1);                              // no TTL: no index yet
+        timed.put("b", 2);                              // has an index: on the list
+        live.put("c", 3);
+        f.destroyCache("untimed");
+        f.destroyCache("timed");
+        stale.put("d", 4, Duration.ofSeconds(1));       // first TTL write, after the destroy
+        timed.put("e", 5);
+        ticker.advance(Duration.ofSeconds(3));
+        f.runTimekeeper();
+        assertEquals(1, live.expiryStats().expiredCount(), "the timekeeper ran");
+        assertEquals(0, stale.expiryStats().drainRuns(), "destroyed cache rejoined the timekeeper");
+        assertEquals(0, timed.expiryStats().drainRuns(), "destroyed cache still on the timekeeper");
+    }
+
+    @Test
+    @Timeout(60)
+    void destroyRacingTheFirstTtlWriteLeavesNothingOnTheTimekeeper() throws Exception {
+        // Either order of "first TTL write" and "destroy" must end with the cache off
+        // the timekeeper's list (a smoke test of the interleavings; the argument for
+        // the narrow window is in CacheFactory.addTimed).
+        var f = factory(FactoryConfig.TimekeeperMode.MANUAL, false);
+        List<Cache<String,Integer>> destroyed = new ArrayList<>();
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            for (var round = 0; round < 1000; round++) {
+                var name = "r" + round;
+                Cache<String,Integer> c = f.getCache(name);
+                var start = new CountDownLatch(1);
+                var write = pool.submit(() -> { start.await(); c.put("k", 1, Duration.ofSeconds(1)); return null; });
+                var destroy = pool.submit(() -> { start.await(); f.destroyCache(name); return null; });
+                start.countDown();
+                write.get();
+                destroy.get();
+                destroyed.add(c);
+            }
+        }
+        ticker.advance(Duration.ofSeconds(3));
+        f.runTimekeeper();
+        for (var c : destroyed)
+            assertEquals(0, c.expiryStats().drainRuns(), c.name() + " stayed on the timekeeper");
     }
 
     @Test

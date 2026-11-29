@@ -1,7 +1,7 @@
 # Complete long run (2026-11-26)
 
 4 CPUs, JDK 25.0.5.1, JMH 1.37, `-Xms2g -Xmx2g`. Caffeine 3.3.1, Coherence CE 26.1.0-0-0.
-Interpretation: `docs/expiry-design.md` §10.8.
+Interpretation: `docs/design-history.md` §10.8.
 
 | File | What |
 |---|---|
@@ -16,7 +16,7 @@ Interpretation: `docs/expiry-design.md` §10.8.
 `Ttl.putRemove` with a 1 h TTL ran out of heap (`ocm:perEntry`, fork 1: 6.5 → 2.7 → 0.12 ops/µs, then
 `OutOfMemoryError`; the forked JVM then hung and was killed). Removal did not unlink the node from the
 wheel, so every removed entry stayed referenced (with its key and value) until its deadline. Earlier
-3-second runs were too short to show it. Fixed by index compaction (design §5.7, §10.8); the rerun is
+3-second runs were too short to show it. Fixed by index compaction (`docs/design-history.md` §5.7, §10.8; `docs/architecture.md` §9.4); the rerun is
 stable (iterations within ±5 %, no OOM):
 
 *ops/µs, HIGHER is better; (x) = ratio to ocm*

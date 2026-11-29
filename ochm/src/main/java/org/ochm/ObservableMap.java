@@ -4,7 +4,7 @@ import java.util.concurrent.ConcurrentMap;
 
 /**
  * A concurrent map that reports its changes to {@link MapListener}s
- * (design §7). Listener callbacks see the map through this interface, so
+ * (design §10). Listener callbacks see the map through this interface, so
  * listeners do not depend on the implementation class. It is extended by
  * {@link ExpiringMap} (and so by {@link Cache}) and implemented by
  * {@link ObservableConcurrentHashMap}.
