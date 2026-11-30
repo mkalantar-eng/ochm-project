@@ -488,7 +488,8 @@ class StressTest {
                           ops.sum(), maxIndexed, indexBound, maxIntake, intakeBound);
         m.expireNow();
         var after = m.indexStats()[0];
-        assertTrue(after <= 2L * m.size() + ObservableConcurrentHashMap.WHEEL_SLOTS + 4096,
+        // garbage below a slack per shard may stay until it grows (sweeps stay O(1) amortized)
+        assertTrue(after <= 2L * m.size() + (ObservableConcurrentHashMap.WHEEL_SLOTS + 4096L) * Math.max(1, m.expiryShardsInUse()),
             "index after a full drain: " + after + " for " + m.size() + " entries");
         assertEquals(live, m.size());
     }

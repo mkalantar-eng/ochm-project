@@ -1,0 +1,13 @@
+  populated 100,000,000 keys in 8.4 s; live heap 8326 MB (83.2 B/entry)
+  mixed t=10s 19.0 Mops/s size=96,530,618 heapUsed=9116 MB
+  mixed t=20s 15.8 Mops/s size=94,106,191 heapUsed=9034 MB
+  mixed t=30s 17.4 Mops/s size=91,858,313 heapUsed=10170 MB
+  mixed t=40s 16.7 Mops/s size=90,038,122 heapUsed=9908 MB
+  mixed t=50s 16.6 Mops/s size=88,501,114 heapUsed=10703 MB
+  mixed t=60s 16.4 Mops/s size=87,215,445 heapUsed=10073 MB
+  mixed t=70s 16.9 Mops/s size=86,090,909 heapUsed=10777 MB
+  mixed t=80s 16.9 Mops/s size=85,145,330 heapUsed=11435 MB
+  mixed t=90s 16.7 Mops/s size=84,354,870 heapUsed=12008 MB
+  mixed t=100s 16.6 Mops/s size=83,686,686 heapUsed=12517 MB
+  mixed t=110s 16.6 Mops/s size=83,125,012 heapUsed=12968 MB
+RESULT workload=mixed variant=ocmCache:default threads=16 maxHeapGB=38.655 compressedOops=false baseMB=2.121 populateS=8.370 populateMops=11.948 populatedMB=8326.057 bytesPerEntry=83.239 size=100000000 pauses=41 pauseTotalMs=14691 pauseP50Ms=372 pauseP99Ms=416 pauseMaxMs=416 Mops=16.863 size=82641446 endMB=10890.415 endBytesPerEntry=131.753 rssPeakMB=22407.524

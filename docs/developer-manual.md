@@ -204,7 +204,7 @@ Until the entry is removed, `size()`, `isEmpty()` and `mappingCount()` may still
 | Method | Use |
 |---|---|
 | `expireNow()` | removes everything due now, on the calling thread; returns the number removed. Never call it from a compute function or a `SYNC_UNDER_LOCK` listener (§8.34) |
-| `expireNow(budget)` | the same, visiting at most `budget` index nodes |
+| `expireNow(budget)` | the same, visiting at most `budget` index nodes in each expiry shard |
 | `nextExpiryDelay(unit)` | how long until something may be due (0 = now, `Long.MAX_VALUE` = nothing indexed); may be early, never late; never waits (returns 0 while maintenance runs) |
 | `expiryStats()` | `expiredCount`, `drainRuns`, `drainBudgetExhausted` |
 
@@ -666,10 +666,14 @@ they received.
 
 ### 7.6 Memory
 
-- **Per entry:** about **48 bytes** for the map, plus your key and value objects (the JDK map: about
-  40 bytes). Each map with TTLs adds 16–34 KB for its expiry index: 16 KB of wheel slots (default
-  4096) plus about 280 bytes per intake stripe (one per CPU, at most 64). For thousands of small TTL
-  caches, a smaller `wheelSlots` (at least 64) cuts this.
+- **Per entry:** an entry **without a TTL costs exactly what it costs in the JDK map** (a 32-byte
+  node, or 40 bytes above 32 GB). An entry with a TTL uses a larger node: +8 bytes, or +16 bytes
+  above 32 GB. Plus your key and value objects in both cases.
+- **Per map with TTLs:** the expiry index takes 16–34 KB per shard: 16 KB of wheel slots (default
+  4096) plus about 280 bytes per intake stripe.
+  - **Shards:** one per 4 CPUs, a power of two, at most 8. Each is created only when a thread first
+    files into it, so a map written by one thread has one.
+  - **Many small TTL caches:** a smaller `wheelSlots` (at least 64) cuts this.
 - **Expired entries hold memory until they are removed.** In factory caches that is about a tick.
   In standalone maps it waits for the next write or `expireNow()`.
 - **Removed entries can stay referenced** by the expiry index until their slot comes due, or until a
@@ -677,9 +681,10 @@ they received.
   automatic.
 - **`-XX:+UseCompactObjectHeaders`** (JDK 25) shrinks OCHM's node from 40 to 32 bytes. Measure it for
   your workload.
-- **Heaps above 32 GB** turn compressed oops off, and every reference becomes 8 bytes. OCHM's node
-  then costs 16 B more than the JDK's (56 against 40), not 8. Measured at 36 GB: 83 B per entry
-  against 67 B for the JDK map, and 123 B for Caffeine with expiry. Stay at or below 32 GB where you
+- **Heaps above 32 GB** turn compressed oops off, and every reference becomes 8 bytes. An entry with a
+  TTL then costs 16 B more than a plain one (56-byte node against 40). Measured at 36 GB, with one
+  `Integer` as key and value: 67 B per entry without a TTL (as the JDK map), 83 B with one, and
+  123 B for Caffeine with expiry. Stay at or below 32 GB where you
   can (`docs/bench-results/2026-11-30-large-heap-g1/`).
 - **Remove-heavy caches with long TTLs** keep removed entries reachable from the expiry index until
   compaction sweeps them. That is up to about the live set again (measured: the live heap
@@ -960,4 +965,4 @@ CacheStats s = c.stats();   // name, size, expiry (expiredCount, drainRuns, drai
 | cached-tick refresh | 2²⁵ ns ≈ 34 ms (`clockInterval`) |
 | maintenance budget | 1024 nodes or 1 ms per run |
 | event queue | 8192 writes per event thread |
-| memory | about 48 B per entry plus keys and values; 16–34 KB per map with TTLs |
+| memory | entries without a TTL: as in the JDK map; with a TTL: +8 B (+16 B above 32 GB); keys and values extra; 16–34 KB per expiry shard |

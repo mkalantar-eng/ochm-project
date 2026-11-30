@@ -137,7 +137,8 @@ public interface ExpiringMap<K,V> extends ObservableMap<K,V> {
     int expireNow();
 
     /**
-     * As {@link #expireNow()}, visiting at most budget index nodes; the
+     * As {@link #expireNow()}, visiting at most budget index nodes in each
+     * of the map's expiry shards (one per four CPUs, at least one); the
      * rest is left for later calls.
      *
      * @return the number of entries removed

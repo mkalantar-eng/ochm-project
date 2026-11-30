@@ -1343,9 +1343,63 @@ Committed on request (*"commit it"*), with this transcript; to be pushed by the 
 ---
 
 
+## 52. `TimedNode` and several filing threads (branch `timednode-sharded`)
+
+*"commit it. go ahead with TimeNode as new branch. use several filing threads in new TimeNode based design. be paronide about hidden bugs or deadlocks."*
+
+Master committed (ced3002), then branch `timednode-sharded` created. Not committed on the branch.
+
+**Stage 1: `TimedNode`.**
+- **The change:** `Node` is the JDK's again (4 fields). Entries with a TTL use `TimedNode` (`deadline`, `nextExpiry`), and `TreeNode` extends `TimedNode`.
+- **Giving a plain entry a TTL** replaces its node with a `TimedNode` copy under the bin lock (`store()`). For a bin's head, the under-lock events fire first; every caller records its events before `store()`.
+- **Type safety:** the index structures and the three `Unsafe` accesses are typed `TimedNode`, so the compiler rejects using the index offsets on a plain node.
+- **Copies keep their class:** `copyOf` for transfer and untreeify, `newNode` for inserts and `readObject`.
+- **Measured:** plain entries cost exactly the JDK map's bytes: 55.8 against 55.6 B with compressed oops, 73.3 against 73.3 B at 36 GB.
+- **`TimedNodeTest` (7 tests):**
+  - replacement at the head, middle and tail through every TTL write;
+  - readers and iterators while nodes are replaced;
+  - resize and tree bins;
+  - serialization;
+  - per-key event order under contention.
+- **Mutation checks:** replacing the head without the hook fails 3 of 3; plain copies at resize fail. The resize test first exercised no copies (one node per bin); it now uses random hashes.
+
+**Stage 2: sharded index.**
+- **The layout:** `ExpiryIndex` holds up to 8 shards (one per 4 CPUs; 1 on up to 7 CPUs; created on first use), each a complete wheel. Writers file into and drain their own shard.
+- **Correctness does not depend on the shard:** filing claims the node by CAS, expiry validates by key, and compaction judges by the table.
+- **Bugs found and fixed while building it:**
+  - **Starvation:** a writer whose own shard always had work never drained other shards, so an abandoned shard kept its expired entries. Fixed with a 1-in-4 scan of all shards from a random start.
+  - **Two-map deadlock, which exists on master too:** X's expiry listener drains Y, Y's drains X. Fixed with `DRAINING`, a per-thread `int[]`: a thread inside a drain never waits for, or starts, another.
+  - **Compaction trigger:** it counts all shards, with a slack per shard, plus a per-shard growth test so that a clean shard does not sweep repeatedly.
+- **`ShardTest` (6 tests):**
+  - 8 writers, every entry expired exactly once;
+  - an abandoned shard still drained;
+  - no starvation;
+  - `expireNow` inside drains never waits;
+  - cross-map drains never deadlock;
+  - `nextExpiryDelay` is the minimum over shards.
+- **Mutation checks:** without the random scan the starvation test fails; waiting inside drains deadlocks two maps (with one shard too).
+- **Profile:** the first sharded version loaded only 11.4 M TTL inserts/s. Flight Recorder put half the samples on reading the shards' gate fields, which shared cache lines with counters the drainer writes per node.
+  - **Fix:** padded gate fields (`WheelGate`), and own shard only on 3 writes in 4 → 20.5 M/s.
+  - Disabling the scan of all shards did not change throughput.
+
+**Checks:**
+- 109 unit, 19 sample and 4 stress tests pass, also with `-XX:ActiveProcessorCount=4` (1 shard).
+- 600 s stress on 16 CPUs passed: about 31.4 billion operations, index peak 53,862 (bound 112,768).
+
+**Results** (36 GB G1, 16 threads, against master in the same session; `docs/bench-results/2026-11-30-timednode-shards/`):
+- **No TTL:** 83.1 → 67.1 B per entry (the JDK map: 67.2); loading 28.4 → 37.0 M/s.
+- **TTL loading:** 8.9 / 9.7 → 18.1 / 20.9 M/s (standalone / factory cache).
+- **TTL put+remove pairs:** 3.9 / 4.8 → 9.3 / 9.7 M/s.
+- **Unchanged:** the mixed workload, churn, and memory for removed entries.
+
+**Docs:** architecture §5 (rewritten), §8.2 (shards, padding), §9.1, §9.4, §9.5, §11.3, §14.1, §15, §16, §17 (D3 superseded) and §18; manual memory guidance and `expireNow(budget)`; javadoc of `expireNow(int)`.
+
+---
+
+
 ## Appendix: open items at the end of the session
 
-- §50–51 are committed on master, not pushed from the VM (the user pushes).
+- §50–51 are committed on master (ced3002). §52 is on branch `timednode-sharded`, not committed.
 - Everything through §49 is committed and pushed (`origin/master` at a3fef37; the user pushed §49). The rewritten history (without the session log) was force-pushed by the user before that.
 - Decision pending from the user: `TimedNode` (c).
 - Through §42:

@@ -317,10 +317,10 @@ There are two ways to add expiry to CHM: wrap it, or fork it.
 | Step | § | CHM has | OCHM adds | Main reason |
 |---|---|---|---|---|
 | 1 | §4 | no notion of time | `int` ticks of 2²⁸ ns; one clock read per operation | cheap to store and compare; groups deadlines |
-| 2 | §5 | node with hash, key, val, next (32 B) | `int deadline` (free, in padding) and a `nextExpiry` link (40 B) | no side table, no per-entry allocation |
+| 2 | §5 | node with hash, key, val, next (32 B) | a `TimedNode` subclass, with a deadline and an index link, only for entries with a TTL (40 B) | no side table, no allocation, nothing extra for plain entries |
 | 3 | §6 | lock-free reads | the same reads, which also hide expired entries | keep P1 |
 | 4 | §7 | per-bin locked writes | "expired = absent", decided under the same lock; JDK code when unused | atomicity (P8); no cost when unused (P10) |
-| 5 | §8 | nothing finds entries by time | an expiry index: striped lock-free stacks feeding a single-owner timer wheel | find due entries in O(1), with no shared lock (P2–P5) |
+| 5 | §8 | nothing finds entries by time | an expiry index in shards: striped lock-free stacks feeding single-owner timer wheels | find due entries in O(1), with no shared lock (P2–P5) |
 | 6 | §9 | — | maintenance on the callers' threads: gated, budgeted, shared | no threads (R5), bounded latency |
 | 7 | §10 | — | listeners that run under the lock, after it, or on factory threads | per-key order without slowing writers |
 | 8 | §11 | — | `CacheFactory`: registry, timekeeper, dispatchers | many caches, few threads |
@@ -374,61 +374,72 @@ expired   <=> deadline != 0 && tick(now) >= deadline
 
 ---
 
-## 5. Step 2: A deadline in every node
+## 5. Step 2: A deadline in the nodes that need one
 
 **CHM:** `Node { final int hash; final K key; volatile V val; volatile Node next; }`, 32 bytes.
 
 **Problem.** Every entry needs a deadline, and the expiry index (§8) must link entries without
 allocating anything.
 
-**Decision.** Two fields in `Node` itself:
+**Decision.** Plain entries keep the JDK's `Node`. An entry with a TTL is a **`TimedNode`**, a
+subclass with two more fields:
 ```java
-int deadline;                    // expiry tick; 0 = never; a plain field (see below)
-volatile Node<K,V> nextExpiry;   // link in the expiry index; null = not indexed
+static class TimedNode<K,V> extends Node<K,V> {
+    int deadline;                         // expiry tick; 0 = never; a plain field (see below)
+    volatile TimedNode<K,V> nextExpiry;   // link in the expiry index; null = not indexed
+}
 ```
 
-Object sizes measured on JDK 25.0.5 with `Unsafe` field offsets. *Bytes, LOWER is better.*
+Object sizes measured on JDK 25.0.5. *Bytes, LOWER is better.*
 
-| Layout | Default (compressed oops, 12-byte header) | `-XX:+UseCompactObjectHeaders` |
+| Layout | compressed oops (heap ≤ 32 GB) | no compressed oops (heap > 32 GB) |
 |---|---|---|
-| JDK `Node` | 32 | 24 |
-| + `int deadline` | **32** (fills the padding) | 32 |
-| + `int deadline` + `nextExpiry` | **40** | 32 |
+| JDK `Node`, and OCHM's plain entries | **32** | **40** |
+| OCHM `TimedNode` (entries with a TTL) | 40 | 56 |
 
 **Why**
 - **In the node, not in a side table.** A side map from key to deadline (Hazelcast 5's design) costs
-  a second lookup on every read and about 64 B per TTL entry. In the node, the deadline costs 0 B
-  and no extra lookup.
+  a second lookup on every read and about 64 B per TTL entry.
+- **Only entries with a TTL pay.** This was the original layout's one real cost: until 2026-11-30
+  both fields sat in every `Node` (decision D3). Plain entries then cost +8 B (+16 B above 32 GB),
+  full iteration over 1 M entries was 9–13 % slower, and on a 36 GB heap the larger nodes caused
+  full GCs under put/remove churn. Valkey uses the same idea: its expire field exists only when a
+  flag is set.
 - **An intrusive link.** With `nextExpiry`, the node itself is an element of the expiry index's
-  lists, so indexing an entry allocates nothing (P5). An external queue node would cost 24–48 B per
-  filing.
-- **A plain `deadline`, ordered through `val`.** Making `deadline` volatile would add an ordering
-  constraint to every read. Instead, three rules order it through `val`:
-  - a new node's deadline is written before the node is published (the publishing CAS or locked
-    store orders it);
+  lists, so indexing an entry allocates nothing (P5).
+- **A plain `deadline`, ordered through `val`.** Three rules make it safe without a volatile read on
+  every `get`:
+  - a new node's deadline is set in its constructor, before the publishing CAS or locked store;
   - an existing node's deadline changes only under the bin lock, with a volatile store **before**
     its `val`;
   - readers load `val` (volatile) **then** `deadline` (plain).
 
-  So a reader that sees a new value also sees its deadline.
-- **Subclasses.** `TreeNode` inherits both fields. `ForwardingNode`, `TreeBin` and
-  `ReservationNode` never carry a deadline.
-- **Copies keep the deadline.** Every place that copies or rebuilds nodes (`transfer`,
-  `treeifyBin`, `untreeify`, `readObject`) carries the deadline over (`carryDeadline`).
+  A reader of a plain `Node` reads no deadline and no clock at all (`liveValue`).
+- **`TreeNode` extends `TimedNode`.** Tree bins are rare, so their nodes are always timed-capable and
+  never need replacing. `ForwardingNode`, `TreeBin` and `ReservationNode` are plain.
+- **Giving a plain entry a TTL replaces its node** (`store()`, under the bin lock). This happens with
+  `setTtl`, a TTL write, or a default-TTL write on an entry written with `EXPIRY_NEVER`.
+  - **The swap:** a `TimedNode` copy with the new value and deadline takes the old node's place,
+    with the same `next`. A predecessor's `next` is set, or the bin's head is replaced.
+  - **Readers:** a reader that already reached the old node may return its old value, as with any
+    read racing a write. It never sees the entry twice or not at all.
+  - **Replacing the head:** the head is the bin's lock, and another thread can lock the new head as
+    soon as it is published. So the under-lock events (§10.4) fire first, and every caller records
+    its events before calling `store()`.
+  - **No way back:** a `TimedNode` whose TTL is removed keeps its class, with deadline 0.
+- **Copies keep their class.** `transfer`, `untreeify` and `readObject` create a `TimedNode` for an
+  entry with a deadline and a plain `Node` otherwise (`copyOf`, `newNode`); treeify and tree
+  transfer carry the deadline into the `TreeNode`.
+- **Type safety against memory corruption.** The index fields are accessed through `Unsafe` offsets
+  of `TimedNode`. Used on a plain `Node`, they would address another object's memory. So every
+  index structure (intake stacks, slots, overdue list, due batches, the end sentinel) is typed
+  `TimedNode`, and the three `Unsafe` accesses take `TimedNode` arguments: the compiler rejects the
+  mistake.
 
-**Cost.** +8 bytes per entry, even in maps that never use a TTL (decision D3). It shows in two
-places:
-- full iteration over 1 M entries is 9–13 % slower, because there is more memory to stream;
-- each insert allocates 40 B instead of 32 B.
-
-**Alternative kept for later: `TimedNode`.** The two fields would move into a subclass that only
-TTL entries use, so untimed nodes go back to 32 B. Valkey does this: its expire field exists only
-when a flag is set. The costs:
-- a type check in every expiry check;
-- a choice of class at every place that creates nodes;
-- setting a TTL on an existing plain node means replacing that node in its bin.
-
-It is deferred until the 8 bytes matter (§18).
+**Cost**
+- One type check per read of an entry (`instanceof TimedNode`), instead of a field read.
+- On the rare replacement, one allocation.
+- Entries with a TTL cost the same as before.
 
 ---
 
@@ -625,8 +636,42 @@ due:     DueBatch stack   due nodes handed off for removal; any thread may pop o
 - **One link, one list.** A node is in exactly one place: nowhere (`nextExpiry == null`), an intake
   stack, a slot, or the overdue list. A shared `EXPIRY_END` sentinel ends every list, so "indexed"
   simply means `nextExpiry != null`.
-- **Created lazily.** The index (`ExpiryWheel`) is created by the map's first TTL write, with a CAS
-  on the `wheel` field. A map that never sees a TTL has no index and no stripes (P10).
+- **Created lazily.** The index (`ExpiryIndex`) is created by the map's first TTL write, with a CAS
+  on the `index` field. A map that never sees a TTL has no index and no stripes (P10).
+
+**Shards: several filing and draining threads** (added 2026-11-30)
+- **Layout.** The index is split into up to 8 **shards**, each a complete wheel as described above:
+  its own intake stripes, slots, overdue list, due batches, drain status and compaction.
+  - **How many:** one shard per 4 CPUs, a power of two; so 1 on up to 7 CPUs (the original layout),
+    and 4 on 16 CPUs.
+  - **Created on first use:** a map written by one thread has one shard.
+- **Which shard.** A writer files into the shard chosen by its thread probe (high bits; the low
+  bits pick the stripe), and drains that shard first. So different writers file and drain in
+  parallel instead of all waiting for one drainer.
+- **Why it stays correct whichever shard holds a node.**
+  - A node is in at most one list: filing claims the node itself (CAS on `nextExpiry`), whichever
+    shard the caller chose.
+  - Expiry re-checks by key under the bin lock (§8.5).
+  - Compaction judges a node by the table alone (§9.4).
+  - So a node re-filed by another thread may land in another shard, harmlessly.
+- **No starvation.** One write in four scans every shard from a random start, not only the writer's
+  own (§9.1).
+  So a shard nobody writes to any more is still drained, even while every writer's own shard has
+  work.
+- **No cycles.** A thread owns at most one shard at a time. A thread inside a drain never waits for
+  another drain and never starts a nested one (§9.1).
+- **Writers read as little shared state as possible.**
+  - Each timed write reads a shard's drain gate (`drainStatus`, `lastDrainedTick`) and its due
+    stack (`due`). Those fields first shared cache lines with counters that the drainer updates
+    for every node it moves (`indexed`, `compactCredit`).
+  - With 16 threads inserting with a TTL, reading them took about half the profile samples, and
+    loading reached only 11 M inserts/s.
+  - They now sit on their own padded cache lines (`WheelGate`; `@Contended` is ignored outside
+    `java.base`). A write reads only its own shard, except on the 1-in-4 random scan.
+  - Loading then reached 20.5 M inserts/s, against 8.9 on master.
+- **Why not one wheel with parallel workers.** The single-owner wheel is what makes the slots
+  lock-free and the "clear, then re-check" rule simple. Keeping each shard single-owner keeps every
+  proven property of one wheel, and adds parallelism only between shards.
 
 **Why a lock-free hand-off feeding a single-owner wheel**
 - **Writers never touch a slot.** Otherwise, thousands of writers using the same TTL would all hit
@@ -640,7 +685,8 @@ due:     DueBatch stack   due nodes handed off for removal; any thread may pop o
     drainer to the next.
   - Netty's `HashedWheelTimer` (an MPSC queue feeding worker-owned buckets) and Caffeine (a write
     buffer feeding a wheel under `evictionLock`) use the same split.
-- **Memory.** Per TTL map: about 280 B per stripe plus 16 KB of slots. Per node: 8 B.
+- **Memory.** Per shard: 16 KB of slots plus about 280 B per stripe (the stripes are split across
+  the shards). Per entry with a TTL: the `TimedNode`'s extra fields (§5).
 
 ### 8.3 Filing, and the race rule
 
@@ -764,6 +810,26 @@ drainOnRead(nowTick):                   called by expired read hits and size()/i
     the timekeeper or `expireNow()` removes them. `expireNow()` still waits for a running drain, so
     it must not be called while holding a bin lock: a compute function counts as holding one.
 
+**With several shards** (§8.2, added 2026-11-30)
+- **Choosing a shard.** The gates above apply per shard. A write takes at most one batch of due
+  entries and runs at most one drain. Three writes in four look only at the writer's own shard;
+  the fourth scans every shard from a random start, using the thread's own generator, so there is
+  no shared counter. Every shard with work is therefore reached by any writer with probability
+  at least 1/4 per write.
+  - **Without the random scan,** a writer whose own shard always had work never reached the
+    others. A shard nobody wrote to any more then kept its expired entries for good (without a
+    timekeeper). `ShardTest` reproduces this; the random scan fixes it.
+- **No drain waits inside a drain.** A per-thread counter (`DRAINING`, a JDK `int[]`, so it pins no
+  class loader) records that the thread is inside a drain of any shard of any map. Such a thread
+  never waits for another drain (`expireNow`, `nextExpiryDelay`), never starts a nested one, and
+  skips back-pressure.
+  - **Why:** listeners run inside drains and may call into maps. If map X's expiry listener called
+    `Y.expireNow()` and Y's called `X.expireNow()`, the two drains waited for each other. This was
+    already possible on one shard per map; `ShardTest` reproduces it.
+- **Whole-map operations visit one shard at a time,** never holding two: `expireNow`,
+  `nextExpiryDelay` (the earliest over all shards), `expiryStats` (summed), and the timekeeper's
+  pass.
+
 ### 9.2 Bounded work per run
 
 **Budgets.** A drain stops at whichever comes first:
@@ -826,7 +892,10 @@ the slot is put back), and the status stays `REQUIRED`.
 **Decision.**
 - **Count.** The drainer counts the nodes in the wheel (`indexed`). Only the drainer updates the
   count, so writers pay nothing.
-- **Sweep.** When `indexed > 2 × size + max(slots, 4096)`, a **sweep** starts. It walks every slot,
+- **Sweep.** When the index, counted over all shards, holds more than `2 × size` plus
+  `max(slots, 4096)` for each shard in use, and this shard has grown by that slack since its own last sweep, a **sweep**
+  starts. The second condition stops a shard with little garbage from sweeping again and again
+  while the garbage sits in another shard. The sweep walks every slot,
   one budgeted step per drain, and unlinks a node when:
   - the node has no deadline;
   - its key is absent;
@@ -871,7 +940,8 @@ than one drainer could transfer caused an `OutOfMemoryError` within 2 s.
 - **Act.** A write that leaves its stripe above **16 384** nodes does one of two things:
   - it runs a drain itself, which empties every stripe;
   - or, if another thread is draining, it yields until that drain ends, **for at most 1 ms**.
-- **Where.** This happens after the bin lock is released.
+- **Where.** This happens after the bin lock is released. With several shards (§8.2) the count, the drain
+  and the wait are per shard: a writer waits only for its own shard.
 
 **Why**
 - **Same idea as Caffeine.** Caffeine bounds its write buffer and makes a writer do the maintenance
@@ -1167,7 +1237,7 @@ factory's caches.
 
 **Cleanup**
 - At each tick boundary, and while some cache still has work left, the timekeeper runs one budgeted
-  drain per cache, round-robin.
+  drain per shard of each cache, round-robin.
 - It loops without parking while work is left.
 
 **Callers as a fallback**
@@ -1272,15 +1342,15 @@ application threads: get / put / compute / remove / iterate
         |
         v
 +-- ObservableConcurrentHashMap (one per standalone map or cache) ---------------------------+
-|  table of bins (JDK CHM)   Node = hash key val next | deadline nextExpiry                  |
+|  table of bins (JDK CHM)   Node = hash key val next; TimedNode adds deadline nextExpiry     |
 |    reads:  lock-free lookup, then "hide if expired"                                         |
 |    writes: bin lock; expired = absent; one WriteOp (tick, deadline, up to 2 events)         |
 |                                                                                             |
-|  ExpiryWheel (created by the first TTL write)                                               |
+|  ExpiryIndex (first TTL write): shards, each one wheel like this:                           |
 |    intake stripes --transfer--> slots[4096] + overdue --walk--> due batches --expireKey-->  |
 |    (writers, one CAS)           (drainer only)                  (any thread)  (by key,      |
 |                                                                               bin lock)     |
-|    drainStatus + lastDrainedTick: one gated drainer; budgets; compaction; back-pressure     |
+|    per shard: one gated drainer; budgets; compaction; back-pressure                         |
 |                                                                                             |
 |  ListenerSupport (copy-on-write): mode A under the lock, mode B after it, mode D to lanes   |
 +---------------------------------------------------------------------------------------------+
@@ -1404,6 +1474,20 @@ When writes stop, only the factory cache empties itself.
 | put+remove, asynchronous listener | 9.9 (mode D) | 8.6 | ours keeps per-key order and bounded queues |
 | update, asynchronous listener | 20.3 (mode D) | 13.2 | |
 
+**`TimedNode` and the sharded index** (2026-11-30, against master on the same machine).
+- **Setup:** 36 GB G1 heap, 16 threads; full tables in
+  `docs/bench-results/2026-11-30-timednode-shards/`.
+- *Throughput: HIGHER is better; bytes: LOWER is better.*
+
+| | before | after |
+|---|---|---|
+| no TTL: bytes per entry (100 M, `Integer` key as value) | 83.1 | **67.1** (the JDK map: 67.2) |
+| no TTL: loading, M inserts/s | 28.4 | **37.0** (the JDK map: 38.6) |
+| TTL: loading, M inserts/s (standalone / factory cache) | 8.9 / 9.7 | **18.1 / 20.9** |
+| TTL: put+remove pairs, M/s (standalone / factory cache) | 3.9 / 4.8 | **9.3 / 9.7** |
+| TTL: mixed workload, churn, memory per entry | | unchanged |
+
+
 ---
 
 ## 16. How it is verified
@@ -1415,6 +1499,8 @@ When writes stop, only the factory cache empties itself.
 | `FactoryTest` | 23 | registry, schemes, conflicts, destroy and close, one thread for many caches, cached tick against the real clock, fallback, `MANUAL` and `OFF`, timely expiry by the real thread, identity in the timekeeper's work list, destroyed caches kept off it (also while a destroy races the first TTL write), an entry reported gone by `setTtl`/`getTtl` staying gone for reads on the cached tick |
 | `AsyncEventTest` | 15 | mode D: queue order with wrap-around, rejection and `rejectItem`, per-key order across modes A, B and D, destroy and flush, thread lifecycle, a multi-threaded replay |
 | `ClassLoaderReleaseTest` | 1 | a long-lived thread that delivered a `SYNC_AFTER_LOCK` event does not keep an undeployed application's class loader reachable |
+| `TimedNodeTest` | 7 | plain and timed node classes; a plain entry replaced by a `TimedNode` at the head, middle and tail of its chain by every write that can add a TTL (value, neighbours, events, expiry); readers and iterators while nodes are replaced (never missing or doubling a key); resize and tree bins keeping the classes apart; serialization; per-key event order under contention while heads are replaced |
+| `ShardTest` | 6 | 8 writers on 4 shards, every entry expiring exactly once; a shard whose writers stopped still drained; a busy own shard not starving an abandoned one; `expireNow` from listeners inside drains never waiting; drains of two maps calling each other never deadlocking; `nextExpiryDelay` the earliest over all shards |
 | `DifferentialTest` | 3 | 300 K random operations against the JDK map, without TTLs, with a long default TTL, and with mixed never-expiring entries; the results must be identical |
 | `ochm-tests-stress` | 4 | per-thread model checking of 13 operations with random TTLs, with and without a timekeeper; event shadows in every delivery mode must equal the map; `clear()` races; the index and the intake stay bounded under full-speed put+remove |
 | `ochm-samples` | 19 | six real uses: sessions, rate limiting, deduplication, read-through, a secondary index, a change feed |
@@ -1432,8 +1518,13 @@ When writes stop, only the factory cache empties itself.
 - `setTtl` removing, and `getTtl` reading on the cached tick (§11.3): the test fails without it.
 - holding a listener `Error` back until the bookkeeping is done (§10.1): all three tests fail without it.
 - keeping only JDK types in the per-thread delivery state (§10.5): the class-loader test fails without it.
+- replacing a head node without firing the under-lock events first (§5): the event-order test fails 3 runs out of 3;
+- plain copies at resize (§5): the resize test fails;
+- always draining the writer's own shard first (§9.1): the starvation test fails;
+- waiting for a drain from inside a drain (§9.1): two maps' drains deadlock, also with one shard each.
 
-**Long run.** A stress run of 600 s per test, about 20 billion operations, passed.
+**Long runs.** A stress run of 600 s per test passed with about 20 billion operations (4 CPUs). On 16
+CPUs with the sharded index it passed with about 31 billion (2026-11-30).
 
 ---
 
@@ -1445,7 +1536,7 @@ Confirmed on 2026-11-25:
 |---|---|---|
 | D1 | a plain write resets the TTL to the default; `KEEP_TTL` keeps it | §7.2 |
 | D2 | TTLs as `Duration` only; zero or negative = already expired; named constants | §7.2 |
-| D3 | +8 B in every node; `TimedNode` only if needed | §5 |
+| D3 | +8 B in every node; `TimedNode` only if needed. **Superseded 2026-11-30:** only entries with a TTL use a `TimedNode` | §5 |
 | D4 | our own `MapListener`/`MapEvent`, shaped like Coherence's | §10.1 |
 | D5 | events carry values by default; lite per registration | §10.1 |
 | D6 | `clear()` events configurable: `NONE` (default), `PER_ENTRY`, `CLEARED` | §10.7 |
@@ -1476,6 +1567,9 @@ Made later, from measurements or tests:
 | a write that finds an entry expired removes it; `getTtl` uses the read clock | §11.3 |
 | a listener `Error` is rethrown only after the operation is complete | §10.1 |
 | per-thread delivery state holds only JDK types | §10.5 |
+| `TimedNode` only for entries with a TTL; plain entries are JDK-sized | §5 |
+| the expiry index in shards (one per 4 CPUs), each drained by its own writers | §8.2, §9.1 |
+| a thread inside a drain never waits for another drain | §9.1 |
 
 ---
 
@@ -1483,7 +1577,6 @@ Made later, from measurements or tests:
 
 | Item | Status |
 |---|---|
-| `TimedNode` | would bring untimed nodes back to 32 B, at the cost of a type check per expiry check; awaiting a decision |
 | Hierarchical wheel | would cut re-files for very long TTLs; re-files have not dominated drain cost so far |
 | `ExpiryPolicy` | per-entry TTLs for `compute` and `merge`, on create and on update; today they use the default TTL |
 | Filter registrations | listeners for a predicate over events |
@@ -1495,8 +1588,13 @@ Made later, from measurements or tests:
 | Measurements not yet made | the cached tick against `nanoTime` in isolation; the crossover between modes B and D (estimated at ~1 µs) |
 
 Measured gaps that remain:
-- single-threaded reads are 3–12 % slower than the JDK map;
-- iteration over 1 M entries is 9–13 % slower;
+- single-threaded reads were 3–12 % slower than the JDK map (measured before `TimedNode`; not
+  re-measured: a read of a plain entry now does a type check instead of a field read);
+- iteration over 1 M entries was 9–13 % slower, from the larger nodes (before `TimedNode`; plain
+  entries are now JDK-sized, not re-measured);
+- TTL writes are about half as fast as plain writes on 16 threads (clock read, larger node, a
+  `WriteOp` per write, the drains): the next optimization would avoid the `WriteOp` allocation;
+- memory held for removed TTL entries: up to about 1.8× the live entries (§9.4);
 - under CPU saturation, mode D rejects events, because its queues are bounded by design;
 - mode-B put+remove runs at 0.8× Caffeine, because we deliver two events where it delivers one.
 

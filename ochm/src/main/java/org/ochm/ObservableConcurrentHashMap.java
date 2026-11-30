@@ -58,6 +58,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReentrantLock;
@@ -695,22 +696,6 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         final K key;
         volatile V val;
         volatile Node<K,V> next;
-        /**
-         * Expiry tick (see "Expiry support"); 0 means the entry never
-         * expires. Deliberately not volatile, so get() pays only a plain
-         * load: a new node's deadline is written before the node is
-         * published; an existing node's deadline is changed under the bin
-         * lock with a volatile store (setDeadline) *before* its val, and
-         * lock-free readers load val (acquire) before deadline. A reader
-         * that sees a new value therefore sees its deadline.
-         */
-        int deadline;
-        /**
-         * Intrusive link in the expiry index: null when the node is not
-         * indexed, else the next node in an intake stack or wheel slot
-         * (EXPIRY_END terminates every list).
-         */
-        volatile Node<K,V> nextExpiry;
 
         Node(int hash, K key, V val) {
             this.hash = hash;
@@ -760,12 +745,67 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * Copies src's deadline to a node copy made by transfer, treeify or
-     * untreeify. Skips the volatile write for never-expiring entries.
+     * A node that can expire (see "Expiry support"). Plain {@code Node}s are
+     * the JDK's (4 fields): entries that never had a TTL pay nothing for
+     * expiry. An entry gets a TimedNode when it is written with a deadline;
+     * a plain node that later gets one is replaced in its chain by a
+     * TimedNode copy under the bin lock (store()). A TimedNode whose TTL is
+     * removed keeps its class, with deadline 0. TreeNodes are TimedNodes, so
+     * tree bins never need a replacement.
+     *
+     * Only TimedNodes are ever in the expiry index, and every Unsafe access
+     * to DEADLINE or NEXTEXPIRY is on a reference typed TimedNode: on a plain
+     * Node those offsets would address another object's memory.
      */
-    static <K,V,N extends Node<K,V>> N carryDeadline(N copy, Node<K,V> src) {
+    static class TimedNode<K,V> extends Node<K,V> {
+        /**
+         * Expiry tick; 0 means the entry never expires. Deliberately not
+         * volatile, so get() pays only a plain load: a new node's deadline
+         * is written before the node is published; an existing node's
+         * deadline is changed under the bin lock with a volatile store
+         * (setDeadline) *before* its val, and lock-free readers load val
+         * (acquire) before deadline. A reader that sees a new value
+         * therefore sees its deadline.
+         */
+        int deadline;
+        /**
+         * Intrusive link in the expiry index: null when the node is not
+         * indexed, else the next node in an intake stack, wheel slot or
+         * overdue list (EXPIRY_END terminates every list).
+         */
+        volatile TimedNode<K,V> nextExpiry;
+
+        TimedNode(int hash, K key, V val, Node<K,V> next) {
+            super(hash, key, val, next);
+        }
+
+        TimedNode(int hash, K key, V val, Node<K,V> next, int deadline) {
+            super(hash, key, val, next);
+            this.deadline = deadline;
+        }
+    }
+
+    /** The deadline of any node: 0 (never) for a plain Node. */
+    static int deadlineOf(Node<?,?> n) {
+        return (n instanceof TimedNode<?,?> t) ? t.deadline : 0;
+    }
+
+    /**
+     * A copy of src linked to next, for transfer and untreeify: a
+     * TimedNode carrying src's deadline if it has one, else a plain Node.
+     * (A copy starts unindexed; the drain files it when the original's
+     * index reference comes due, see expireKey.)
+     */
+    static <K,V> Node<K,V> copyOf(Node<K,V> src, Node<K,V> next) {
+        int d = deadlineOf(src);
+        return (d != 0) ? new TimedNode<K,V>(src.hash, src.key, src.val, next, d)
+                        : new Node<K,V>(src.hash, src.key, src.val, next);
+    }
+
+    /** Copies src's deadline to a TreeNode copy (treeify, tree transfer). */
+    static <K,V> TreeNode<K,V> carryDeadline(TreeNode<K,V> copy, Node<K,V> src) {
         int d;
-        if ((d = src.deadline) != 0)
+        if ((d = deadlineOf(src)) != 0)
             copy.deadline = d;
         return copy;
     }
@@ -926,8 +966,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     private transient long expiryOrigin = ticker.read();
     /** Default TTL in nanoseconds, or TTL_NEVER. */
     private transient long defaultTtl = TTL_NEVER;
-    /** Expiry index; created on the first write that sets a deadline. */
-    private transient volatile ExpiryWheel<K,V> wheel;
+    /** Expiry index (its shards); created on the first write that sets a deadline. */
+    private transient volatile ExpiryIndex<K,V> index;
 
     /** Listener registrations; null when there are none (one volatile check per write). */
     private transient volatile ListenerSupport listeners;
@@ -949,6 +989,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     transient int drainNodeBudget = DRAIN_NODE_BUDGET;
     transient long drainTimeBudget = DRAIN_TIME_BUDGET;
     transient int wheelSlots = WHEEL_SLOTS;
+    /** Expiry shards for this map's index; 0: defaultExpiryShards(). Tests set it. */
+    transient int expiryShards;
     /**
      * Mode-D dispatcher, set on the first ASYNC registration (factory
      * caches only); rejectedEvents is created first and is then non-null.
@@ -1161,7 +1203,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      */
     private V liveValue(Node<K,V> p) {
         V v = p.val;                // acquire
-        int d = p.deadline;         // plain; at least as new as v
+        if (!(p instanceof TimedNode<K,V> t))
+            return v;               // a plain node never expires: no clock read
+        int d = t.deadline;         // plain; at least as new as v
         return (d == 0 || !expiredOnRead(d)) ? v : null;
     }
 
@@ -1174,9 +1218,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         int nowTick = tickForRead();
         if (nowTick < d)
             return false;
-        ExpiryWheel<K,V> w;
-        if ((w = wheel) != null)
-            drainOnRead(w, nowTick);
+        ExpiryIndex<K,V> x;
+        if ((x = index) != null)
+            drainOnRead(x, nowTick);
         return true;
     }
 
@@ -1243,7 +1287,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * timed version below. It backs out before changing anything.
      */
     final V putVal(K key, V value, boolean onlyIfAbsent) {
-        if (defaultTtl != TTL_NEVER || wheel != null || listeners != null)
+        if (defaultTtl != TTL_NEVER || index != null || listeners != null)
             return putVal(key, value, onlyIfAbsent, TTL_DEFAULT);
         if (key == null || value == null) throw new NullPointerException();
         int hash = spread(key.hashCode());
@@ -1262,7 +1306,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                      && fh == hash
                      && ((fk = f.key) == key || (fk != null && key.equals(fk)))
                      && (fv = f.val) != null
-                     && f.deadline == 0)
+                     && deadlineOf(f) == 0)
                 return fv;
             else {
                 V oldVal = null;
@@ -1276,7 +1320,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 if (e.hash == hash &&
                                     ((ek = e.key) == key ||
                                      (ek != null && key.equals(ek)))) {
-                                    if (e.deadline != 0)
+                                    if (deadlineOf(e) != 0)
                                         timed = true;
                                     else {
                                         oldVal = e.val;
@@ -1297,7 +1341,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                             binCount = 2;
                             if ((p = ((TreeBin<K,V>)f).putTreeVal(hash, key,
                                                            value)) != null) {
-                                if (p.deadline != 0)
+                                if (deadlineOf(p) != 0)
                                     timed = true;
                                 else {
                                     oldVal = p.val;
@@ -1366,18 +1410,19 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 boolean reused = false;
                 synchronized (f) {
                     if (tabAt(tab, i) == f) {
-                        Node<K,V> p = null;
+                        Node<K,V> p = null, pp = null;   // the key's node and its predecessor
                         if (fh >= 0) {
                             binCount = 1;
-                            for (Node<K,V> e = f;; ++binCount) {
+                            for (Node<K,V> e = f, pred = null;; ++binCount) {
                                 K ek;
                                 if (e.hash == hash &&
                                     ((ek = e.key) == key ||
                                      (ek != null && key.equals(ek)))) {
                                     p = e;
+                                    pp = pred;
                                     break;
                                 }
-                                Node<K,V> pred = e;
+                                pred = e;
                                 if ((e = e.next) == null) {
                                     pred.next = written = newNode(hash, key, value, dl);
                                     onWrite(op, INS, null, value);
@@ -1397,22 +1442,19 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                             throw new IllegalStateException("Recursive update");
                         if (p != null) {
                             V pv = p.val;
-                            if (expired(op, p)) {         // absent: reuse the node
-                                setDeadline(p, dl);
-                                p.val = value;
+                            if (expired(op, p)) {         // absent: reuse the node (a TimedNode)
                                 reused = true;
                                 expiredFound = 1;
-                                written = p;
                                 onExpired(op, pv);
-                                onWrite(op, INS, null, value);
+                                onWrite(op, INS, null, value);   // events before store()
+                                written = store(tab, i, pp, p, value, dl, op);
                             }
                             else {
                                 oldVal = pv;
                                 if (!onlyIfAbsent) {
-                                    setDeadline(p, updatedDeadline(op, p.deadline));
-                                    p.val = value;
-                                    written = p;
-                                    onWrite(op, UPD, pv, value);
+                                    onWrite(op, UPD, pv, value); // events before store()
+                                    written = store(tab, i, pp, p, value,
+                                                    updatedDeadline(op, deadlineOf(p)), op);
                                 }
                             }
                         }
@@ -1448,7 +1490,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /** Counts one entry removed by an already-past TTL. */
     private void countExpired() {
-        ensureWheel(tickAt(ticker.read())).expired.increment();
+        ensureIndex().expired.increment();
     }
 
     /**
@@ -1486,7 +1528,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      */
     final V replaceNode(Object key, V value, Object cv) {
         // untimed fast path: unmodified JDK code, as for putVal
-        if (wheel != null || listeners != null ||
+        if (index != null || listeners != null ||
             (value != null && defaultTtl != TTL_NEVER))
             return replaceNode(key, value, cv, TTL_DEFAULT);
         int hash = spread(key.hashCode());
@@ -1510,7 +1552,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                     ((ek = e.key) == key ||
                                      (ek != null && key.equals(ek)))) {
                                     V ev = e.val;
-                                    if (e.deadline != 0)
+                                    if (deadlineOf(e) != 0)
                                         timed = true;
                                     else if (cv == null || cv == ev ||
                                         (ev != null && cv.equals(ev))) {
@@ -1536,7 +1578,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                             if ((r = t.root) != null &&
                                 (p = r.findTreeNode(hash, key, null)) != null) {
                                 V pv = p.val;
-                                if (p.deadline != 0)
+                                if (deadlineOf(p) != 0)
                                     timed = true;
                                 else if (cv == null || cv == pv ||
                                     (pv != null && cv.equals(pv))) {
@@ -1629,10 +1671,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                         (ev != null && cv.equals(ev))) {
                                         oldVal = ev;
                                         if (value != null) {
-                                            setDeadline(e, updatedDeadline(op, e.deadline));
-                                            e.val = value;
-                                            written = e;
-                                            onWrite(op, UPD, ev, value);
+                                            onWrite(op, UPD, ev, value);  // events before store()
+                                            written = store(tab, i, pred, e, value,
+                                                            updatedDeadline(op, deadlineOf(e)), op);
                                         }
                                         else {
                                             if (asExpiry)
@@ -1669,7 +1710,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                     (pv != null && cv.equals(pv))) {
                                     oldVal = pv;
                                     if (value != null) {
-                                        setDeadline(p, updatedDeadline(op, p.deadline));
+                                        setDeadline(p, updatedDeadline(op, deadlineOf(p)));
                                         p.val = value;
                                         written = p;
                                         onWrite(op, UPD, pv, value);
@@ -1792,7 +1833,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                             WriteOp op = new WriteOp();
                             op.ls = ls;
                             op.key = p.key;
-                            if (expiredAt(p.deadline, nowTick))
+                            if (expiredAt(deadlineOf(p), nowTick))
                                 op.expiredOld = p.val;
                             else
                                 onWrite(op, DEL, p.val, null);
@@ -2161,9 +2202,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if ((t = table) != null) {
             long now = ticker.read();
             Traverser<K,V> it = new Traverser<K,V>(t, t.length, 0, t.length);
-            it.expiryTick = (wheel == null) ? 0 : tickAt(now);
+            it.expiryTick = (index == null) ? 0 : tickAt(now);
             for (Node<K,V> p; (p = it.advance()) != null; ) {
-                int d = p.deadline;
+                int d = deadlineOf(p);
                 s.writeObject(p.key);
                 s.writeObject(p.val);
                 // remaining TTL: ticks mean nothing in another JVM
@@ -2211,14 +2252,12 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             V v = (V) s.readObject();
             if (k != null && v != null) {
                 long ttl = s.readLong();
-                p = new Node<K,V>(spread(k.hashCode()), k, v, p);
-                if (ttl > 0L) {
-                    int d = deadlineAt(ttl, now);
-                    if (d != 0) {
-                        p.deadline = d;
-                        timed = true;
-                    }
-                }
+                int d = (ttl > 0L) ? deadlineAt(ttl, now) : 0;
+                Node<K,V> x = newNode(spread(k.hashCode()), k, v, d);   // a TimedNode if d != 0
+                x.next = p;                 // the list of nodes read so far, as before
+                p = x;
+                if (d != 0)
+                    timed = true;
                 ++size;
             }
             else
@@ -2244,7 +2283,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                     K k = p.key;
                     if (first.hash < 0) {
                         TreeBin<K,V> t = (TreeBin<K,V>)first;
-                        if (t.putTreeVal(h, k, p.val, p.deadline) == null)
+                        if (t.putTreeVal(h, k, p.val, deadlineOf(p)) == null)
                             ++added;
                         insertAtFront = false;
                     }
@@ -2290,7 +2329,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             sizeCtl = n - (n >>> 2);
             baseCount = added;
             if (timed) {                  // index every entry that has a deadline
-                ensureWheel(tickAt(now));
+                ensureIndex();
                 Traverser<K,V> it = new Traverser<K,V>(tab, n, 0, n);
                 for (Node<K,V> q; (q = it.advance()) != null; )
                     file(q);
@@ -2529,10 +2568,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                         expiredFound = 1;
                                         onExpired(op, ev);
                                         if ((val = mappingFunction.apply(key)) != null) {
-                                            setDeadline(e, dl);
-                                            e.val = val;
-                                            written = e;
-                                            onWrite(op, INS, null, val);
+                                            onWrite(op, INS, null, val);   // events before store()
+                                            written = store(tab, i, pred, e, val, dl, op);
                                         }
                                         else {
                                             delta = -1;
@@ -2676,10 +2713,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                     else
                                         val = remappingFunction.apply(key, ev);
                                     if (val != null) {
-                                        setDeadline(e, dl);
-                                        e.val = val;
-                                        written = e;
-                                        onWrite(op, UPD, ev, val);
+                                        onWrite(op, UPD, ev, val);   // events before store()
+                                        written = store(tab, i, pred, e, val, dl, op);
                                     }
                                     else {
                                         if (expiredFound == 0)
@@ -2822,13 +2857,11 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                     }
                                     val = remappingFunction.apply(key, exp ? null : ev);
                                     if (val != null) {
-                                        setDeadline(e, dl);
-                                        e.val = val;
-                                        written = e;
-                                        if (exp)
+                                        if (exp)                       // events before store()
                                             onWrite(op, INS, null, val);
                                         else
                                             onWrite(op, UPD, ev, val);
+                                        written = store(tab, i, pred, e, val, dl, op);
                                     }
                                     else {
                                         if (!exp)
@@ -2980,13 +3013,11 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                     else
                                         val = remappingFunction.apply(ev, value);
                                     if (val != null) {
-                                        setDeadline(e, dl);
-                                        e.val = val;
-                                        written = e;
-                                        if (exp)
+                                        if (exp)                       // events before store()
                                             onWrite(op, INS, null, val);
                                         else
                                             onWrite(op, UPD, ev, val);
+                                        written = store(tab, i, pred, e, val, dl, op);
                                     }
                                     else {
                                         onWrite(op, DEL, ev, null);
@@ -3456,11 +3487,11 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 ln = null;
                             }
                             for (Node<K,V> p = f; p != lastRun; p = p.next) {
-                                int ph = p.hash; K pk = p.key; V pv = p.val;
-                                if ((ph & n) == 0)
-                                    ln = carryDeadline(new Node<K,V>(ph, pk, pv, ln), p);
+                                // copies keep their class: a TimedNode stays timed
+                                if ((p.hash & n) == 0)
+                                    ln = copyOf(p, ln);
                                 else
-                                    hn = carryDeadline(new Node<K,V>(ph, pk, pv, hn), p);
+                                    hn = copyOf(p, hn);
                             }
                             setTabAt(nextTab, i, ln);
                             setTabAt(nextTab, i + n, hn);
@@ -3556,12 +3587,38 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     static final int DRAIN_IDLE = 0, DRAIN_REQUIRED = 1, DRAIN_PROCESSING = 2;
 
+    /** Upper bound on expiry shards (threads filing and draining in parallel). */
+    static final int MAX_EXPIRY_SHARDS = 8;
+
+    /**
+     * Default number of expiry shards: one per 4 CPUs, a power of two, so 1
+     * on up to 7 CPUs. Computed when a map creates its index, not frozen in
+     * a constant: NCPU is set again at run time when loading an AOT cache.
+     */
+    static int defaultExpiryShards() {
+        return Math.min(MAX_EXPIRY_SHARDS, Integer.highestOneBit(Math.max(1, NCPU / 4)));
+    }
+
+    /**
+     * How many drains (of any shard of any map) the current thread is
+     * inside. A thread that drains never waits for another drain, and never
+     * starts a nested one, so no two drains can wait for each other in a
+     * cycle (listeners run inside drains and may call into maps). Holds a
+     * JDK type only, so it pins no class loader.
+     */
+    private static final ThreadLocal<int[]> DRAINING = ThreadLocal.withInitial(() -> new int[1]);
+
+    /** True if the current thread is inside a drain (see DRAINING). */
+    static boolean isDraining() {
+        return DRAINING.get()[0] != 0;
+    }
+
     /** Terminates every intake and slot list, so indexed nodes have non-null nextExpiry. */
-    static final Node<Object,Object> EXPIRY_END = new Node<Object,Object>(0, null, null);
+    static final TimedNode<Object,Object> EXPIRY_END = new TimedNode<Object,Object>(0, null, null, null);
 
     @SuppressWarnings("unchecked")
-    static <K,V> Node<K,V> expiryEnd() {
-        return (Node<K,V>)(Node<?,?>)EXPIRY_END;
+    static <K,V> TimedNode<K,V> expiryEnd() {
+        return (TimedNode<K,V>)(TimedNode<?,?>)EXPIRY_END;
     }
 
     /** Converts a TTL argument to an internal code. */
@@ -3621,7 +3678,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /** Tick snapshot for traversals; 0 (skip nothing) if no TTL was ever set. */
     final int readTick() {
-        return (wheel == null) ? 0 : tickForRead();
+        return (index == null) ? 0 : tickForRead();
     }
 
     /** Sets a traverser's expiry snapshot. */
@@ -3677,7 +3734,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         // small, so C2 inlines it on hot paths: maps without TTLs and
         // listeners never make the out-of-line call
         return (ttlCode == TTL_DEFAULT && defaultTtl == TTL_NEVER &&
-                wheel == null && listeners == null)
+                index == null && listeners == null)
             ? null : beginTimedWrite(key, ttlCode);
     }
 
@@ -3687,7 +3744,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (keep)
             ttl = defaultTtl;
         ListenerSupport ls = listeners;
-        boolean timed = (ttl != TTL_NEVER || wheel != null);
+        boolean timed = (ttl != TTL_NEVER || index != null);
         if (!timed && ls == null)
             return null;            // no deadlines, no listeners: nothing to do
         WriteOp op = new WriteOp();
@@ -3698,7 +3755,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             long now = ticker.read();
             op.nowTick = tickAt(now);
             if ((op.deadline = deadlineAt(ttl, now)) != 0)
-                ensureWheel(op.nowTick);
+                ensureIndex();
         }
         return op;
     }
@@ -3822,12 +3879,13 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         return op.regs != null;
     }
 
-    /** New node with a deadline (written before the node is published). */
+    /**
+     * New node: a TimedNode with deadline dl (set in the constructor, so
+     * before the node is published), or a plain Node if dl is 0.
+     */
     static <K,V> Node<K,V> newNode(int hash, K key, V val, int dl) {
-        Node<K,V> x = new Node<K,V>(hash, key, val);
-        if (dl != 0)
-            x.deadline = dl;
-        return x;
+        return (dl != 0) ? new TimedNode<K,V>(hash, key, val, null, dl)
+                         : new Node<K,V>(hash, key, val);
     }
 
     /**
@@ -3867,7 +3925,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /** True if node e is expired as seen by op. */
     static boolean expired(WriteOp op, Node<?,?> e) {
-        return op != null && expiredAt(e.deadline, op.nowTick);
+        return op != null && expiredAt(deadlineOf(e), op.nowTick);
     }
 
     /**
@@ -3875,9 +3933,45 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * volatile store, skipping redundant writes. The volatile store orders
      * it before the later read of nextExpiry in file() (design §8.3).
      */
-    static void setDeadline(Node<?,?> e, int d) {
+    static void setDeadline(TimedNode<?,?> e, int d) {
         if (e.deadline != d)
             U.putIntVolatile(e, DEADLINE, d);
+    }
+
+    /**
+     * Under the bin lock: stores value v with deadline d in the existing
+     * node e, and returns the node that now holds the mapping. e is in a
+     * chain bin with predecessor pred (null: e heads bin i), or in a tree
+     * bin (a TreeNode, which is always timed: pred is then unused).
+     *
+     * A plain Node cannot hold a deadline, so for d != 0 it is replaced by
+     * a TimedNode copy with the new value: linked through pred.next, or,
+     * for the head, through unlinkHead, which first fires this operation's
+     * under-lock events (the new head is a new lock: another thread may
+     * lock it and report on the same key as soon as it is published). The
+     * caller must therefore record its events (onWrite/onExpired) BEFORE
+     * calling this. A reader that already reached the old node may still
+     * return its old value, as with any read racing a write; it never sees
+     * the entry twice or not at all, since the copy takes the old node's
+     * place with the same next.
+     */
+    private Node<K,V> store(Node<K,V>[] tab, int i, Node<K,V> pred, Node<K,V> e,
+                            V v, int d, WriteOp op) {
+        if (e instanceof TimedNode<K,V> t) {
+            setDeadline(t, d);              // deadline before value (see TimedNode.deadline)
+            t.val = v;
+            return t;
+        }
+        if (d == 0) {
+            e.val = v;
+            return e;
+        }
+        TimedNode<K,V> q = new TimedNode<K,V>(e.hash, e.key, v, e.next, d);
+        if (pred != null)
+            pred.next = q;                  // volatile: publishes q, fields set
+        else
+            unlinkHead(tab, i, q, op);      // under-lock events first, then the new head
+        return q;
     }
 
     /**
@@ -3890,67 +3984,104 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     private void afterTimedWrite(WriteOp op, Node<K,V> written, int expiredFound) {
-        ExpiryWheel<K,V> w;
+        ExpiryIndex<K,V> x;
+        ExpiryWheel<K,V> mine = null;
         int backlog = 0;
-        if (op.nowTick != 0 && written != null && wheel != null)
-            backlog = file(written);            // index before listeners run: they may throw Errors
+        if (op.nowTick != 0 && written != null && (x = index) != null &&
+            written instanceof TimedNode<K,V> t) {
+            mine = shardOf(x);
+            backlog = file(t, mine);            // index before listeners run: they may throw Errors
+        }
         if (op.ls != null)
             fireAfter(op);
-        if (op.nowTick != 0 && (w = wheel) != null) {
+        if (op.nowTick != 0 && (x = index) != null) {
             if (backlog > INTAKE_BACKLOG)
-                awaitIntake(w, op.nowTick);
+                awaitIntake(mine, op.nowTick);
             if (expiredFound != 0)
-                w.expired.add(expiredFound);
-            maybeDrain(w, op.nowTick);
+                x.expired.add(expiredFound);
+            maybeDrain(x, op.nowTick);
         }
         if (op.failure != null)                 // the write is complete: report the listener's Error
             rethrowListenerFailure(op.failure);
     }
 
-    private ExpiryWheel<K,V> ensureWheel(int nowTick) {
-        ExpiryWheel<K,V> w;
-        if ((w = wheel) == null) {
-            ExpiryWheel<K,V> nw = new ExpiryWheel<K,V>(nowTick, wheelSlots);
-            if (U.compareAndSetReference(this, WHEEL, null, nw)) {
-                w = nw;
+    private ExpiryIndex<K,V> ensureIndex() {
+        ExpiryIndex<K,V> x;
+        if ((x = index) == null) {
+            int n = expiryShards;
+            ExpiryIndex<K,V> nx = new ExpiryIndex<K,V>((n > 0) ? n : defaultExpiryShards(), wheelSlots);
+            if (U.compareAndSetReference(this, INDEX, null, nx)) {
+                x = nx;
                 CacheHooks h;
                 if ((h = hooks) != null)
                     h.wheelCreated(this);
             }
             else
-                w = wheel;
+                x = index;
+        }
+        return x;
+    }
+
+    /** The thread probe, initialized if needed (as for counter cells). */
+    static int probe() {
+        int p;
+        if ((p = getProbe()) == 0) {
+            ThreadLocalRandom.current();     // force initialization
+            p = getProbe();
+        }
+        return p;
+    }
+
+    /** This thread's shard (by its probe), created on first use. */
+    final ExpiryWheel<K,V> shardOf(ExpiryIndex<K,V> x) {
+        int i = (probe() >>> 24) & x.shardMask;     // high bits; low bits pick the stripe
+        ExpiryWheel<K,V> w = x.shards.get(i);
+        if (w == null) {
+            ExpiryWheel<K,V> nw = new ExpiryWheel<K,V>(tickAt(ticker.read()), x);
+            w = x.shards.compareAndExchange(i, null, nw);
+            if (w == null)
+                w = nw;
         }
         return w;
     }
 
     /**
-     * Indexes n if it has a deadline and is not indexed yet. Call after
-     * n is published in the table and its deadline written. Racing
-     * callers are resolved by the CAS: n is filed at most once.
+     * Indexes n if it has a deadline and is not indexed yet, in this
+     * thread's shard. Call after n is published in the table and its
+     * deadline written. Racing callers are resolved by the CAS: n is filed
+     * at most once, whichever shard they chose.
      *
      * @return the approximate number of nodes now waiting on the
      * caller's intake stripe, or 0 if n was not pushed
      */
     final int file(Node<K,V> n) {
-        ExpiryWheel<K,V> w;
-        if (n.deadline != 0 && n.nextExpiry == null && (w = wheel) != null &&
-            U.compareAndSetReference(n, NEXTEXPIRY, null, EXPIRY_END))
-            return w.push(n);
+        ExpiryIndex<K,V> x;
+        if (n instanceof TimedNode<K,V> t && t.deadline != 0 && t.nextExpiry == null &&
+            (x = index) != null)
+            return file(t, shardOf(x));
+        return 0;                   // a plain node has no deadline: nothing to index
+    }
+
+    /** As file(n), into shard w. */
+    private int file(TimedNode<K,V> t, ExpiryWheel<K,V> w) {
+        if (t.deadline != 0 && t.nextExpiry == null &&
+            U.compareAndSetReference(t, NEXTEXPIRY, null, EXPIRY_END))   // t is a TimedNode
+            return w.push(t);
         return 0;
     }
 
     /**
-     * Back-pressure (design §9.5): the caller's intake stripe holds more
-     * than INTAKE_BACKLOG nodes, so writers are outpacing the single
-     * drainer and the intake would grow without bound. Runs a drain
-     * (which empties every stripe) or, if another thread is draining,
-     * yields until it finishes. Called outside any bin lock; the wait is
-     * capped at INTAKE_WAIT_NANOS so that a drainer blocked on a lock the
-     * caller holds (a listener writing under an outer bin lock) cannot
-     * deadlock with it, and a drainer's own nested write never waits.
+     * Back-pressure (design §9.5): the caller's intake stripe in shard w
+     * holds more than INTAKE_BACKLOG nodes, so writers are outpacing that
+     * shard's drainer and its intake would grow without bound. Runs a drain
+     * of w (which empties every stripe of w) or, if another thread is
+     * draining w, yields until it finishes. Called outside any bin lock;
+     * the wait is capped at INTAKE_WAIT_NANOS so that a drainer blocked on
+     * a lock the caller holds (a listener writing under an outer bin lock)
+     * cannot deadlock with it. A thread inside a drain never waits.
      */
     private void awaitIntake(ExpiryWheel<K,V> w, int nowTick) {
-        if (w.drainer == Thread.currentThread())
+        if (w == null || isDraining())
             return;
         long start = 0L;
         for (;;) {
@@ -3972,47 +4103,105 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * §8.3). A writer that set a deadline meanwhile either sees the
      * cleared link and files n itself, or is seen here.
      */
-    private void unindex(Node<K,V> n) {
+    private void unindex(TimedNode<K,V> n) {
         n.nextExpiry = null;                         // volatile store, then
         if (U.getIntVolatile(n, DEADLINE) != 0)      // volatile load
             file(n);
     }
 
-    /** Runs maintenance if a tick passed or a previous drain left work. */
-    private void maybeDrain(ExpiryWheel<K,V> w, int nowTick) {
-        if (w.due != null)                  // due keys waiting: take a share
-            helpExpire(w);
-        int s = w.drainStatus, lag = callerDrainLag;
-        if (s != DRAIN_PROCESSING &&
+    /** True if shard w should be drained at nowTick (lag: callerDrainLag). */
+    private static boolean drainDue(ExpiryWheel<?,?> w, int s, int nowTick, int lag) {
+        return s != DRAIN_PROCESSING &&
             (lag == 0 ? (s == DRAIN_REQUIRED || nowTick > w.lastDrainedTick)
-                      : (nowTick - w.lastDrainedTick >= lag)))     // timekeeper fallback
-            claimAndDrain(w, s, nowTick, true);
+                      : (nowTick - w.lastDrainedTick >= lag));      // timekeeper fallback
+    }
+
+    /**
+     * A writer's maintenance (after its bin lock is released): at most one
+     * batch of due entries and at most one drain per call. A thread already
+     * inside a drain does neither.
+     *
+     * Usually (three calls in four) it looks only at its own shard: each
+     * shard field read here is a cache line that other threads write, and
+     * reading every shard on every write took half the time of 16 inserting
+     * threads. One call in four scans all shards from a random start
+     * instead. Without that, a writer whose own shard always has work would
+     * never reach the others, and a shard nobody writes to any more would
+     * keep its expired entries (without a timekeeper) for good; with it,
+     * every shard with work is reached with probability at least 1/4 per
+     * call of any writer. The randomness is the thread's own: no shared
+     * counter.
+     */
+    private void maybeDrain(ExpiryIndex<K,V> x, int nowTick) {
+        final int m = x.shardMask, lag = callerDrainLag;
+        int r = (m == 0) ? 1 : ThreadLocalRandom.current().nextInt();
+        if ((r & 3) != 0) {                     // usual path: this thread's own shard only
+            ExpiryWheel<K,V> w = x.shards.get((probe() >>> 24) & m);
+            int s;
+            if (w == null)
+                return;
+            if (w.due != null) {                // due keys waiting: take a share
+                if (isDraining())
+                    return;
+                helpExpire(w);
+            }
+            if (drainDue(w, s = w.drainStatus, nowTick, lag) && !isDraining())
+                claimAndDrain(w, s, nowTick, true);
+            return;
+        }
+        final int start = (r >>> 2) & m;        // every shard, from a random start
+        if (isDraining())
+            return;
+        for (int k = 0; k <= m; ++k) {
+            ExpiryWheel<K,V> w = x.shards.get((start + k) & m);
+            if (w != null && w.due != null) {
+                helpExpire(w);
+                break;
+            }
+        }
+        for (int k = 0; k <= m; ++k) {
+            ExpiryWheel<K,V> w = x.shards.get((start + k) & m);
+            int s;
+            if (w != null && drainDue(w, s = w.drainStatus, nowTick, lag) &&
+                claimAndDrain(w, s, nowTick, true) >= 0)
+                return;
+        }
     }
 
     /**
      * Maintenance offered by a read (an expired hit, size(), isEmpty(),
-     * mappingCount()): at most once per tick, and only its lock-free part
-     * (intake transfer, wheel walk, hand-off of due nodes, compaction).
-     * It never removes an entry, because removal locks a bin and a reader
-     * may hold a bin lock itself: the JDK contract lets compute functions
-     * read the map, and under-lock listeners do too. Two such readers
-     * removing entries in each other's bins deadlocked (design §9.1).
-     * What it hands off is removed by the next write, the timekeeper or
-     * expireNow().
+     * mappingCount()): at most once per tick per shard, one shard per call,
+     * and only its lock-free part (intake transfer, wheel walk, hand-off of
+     * due nodes, compaction). It never removes an entry, because removal
+     * locks a bin and a reader may hold a bin lock itself: the JDK contract
+     * lets compute functions read the map, and under-lock listeners do too.
+     * Two such readers removing entries in each other's bins deadlocked
+     * (design §9.1). What it hands off is removed by the next write, the
+     * timekeeper or expireNow(). Like maybeDrain, it usually looks only at
+     * its own shard, and one time in four at every shard.
      */
-    private void drainOnRead(ExpiryWheel<K,V> w, int nowTick) {
-        int s = w.drainStatus, lag = callerDrainLag;
-        if (s != DRAIN_PROCESSING &&
-            (lag == 0 ? nowTick > w.lastDrainedTick
-                      : nowTick - w.lastDrainedTick >= lag))
-            claimAndDrain(w, s, nowTick, false);
+    private void drainOnRead(ExpiryIndex<K,V> x, int nowTick) {
+        final int m = x.shardMask, lag = callerDrainLag;
+        int r = (m == 0) ? 1 : ThreadLocalRandom.current().nextInt();
+        final int start = ((r & 3) != 0) ? (probe() >>> 24) & m : (r >>> 2) & m;
+        final int n = ((r & 3) != 0) ? 1 : m + 1;   // shards to look at
+        for (int k = 0; k < n; ++k) {
+            ExpiryWheel<K,V> w = x.shards.get((start + k) & m);
+            int s;
+            if (w != null && (s = w.drainStatus) != DRAIN_PROCESSING &&
+                (lag == 0 ? nowTick > w.lastDrainedTick : nowTick - w.lastDrainedTick >= lag)) {
+                if (!isDraining())
+                    claimAndDrain(w, s, nowTick, false);
+                return;
+            }
+        }
     }
 
     /**
-     * Claims the wheel (status s -> PROCESSING) and runs one budgeted
-     * drain; with expire false it removes no entry (drainOnRead).
-     * Returns 1 if the drain finished, 0 if it left due work, -1 if
-     * another thread claimed the wheel first.
+     * Claims shard w (status s -> PROCESSING) and runs one budgeted drain;
+     * with expire false it removes no entry (drainOnRead). Returns 1 if the
+     * drain finished, 0 if it left due work, -1 if another thread claimed
+     * the shard first.
      */
     private int claimAndDrain(ExpiryWheel<K,V> w, int s, int nowTick, boolean expire) {
         if (!U.compareAndSetInt(w, DRAINSTATUS, s, DRAIN_PROCESSING))
@@ -4027,21 +4216,28 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * One timekeeper pass over this map (design §11.3): drains if a tick
-     * passed or a previous drain left work, unless a caller is draining.
+     * One timekeeper pass over this map (design §11.3): drains each shard
+     * in which a tick passed or a previous drain left work, unless another
+     * thread is draining it.
      *
      * @return true if due work is left (the timekeeper loops again)
      */
     final boolean timekeeperDrain() {
-        ExpiryWheel<K,V> w;
-        if ((w = wheel) == null)
+        ExpiryIndex<K,V> x;
+        if ((x = index) == null)
             return false;
         int nowTick = tickAt(ticker.read());
-        int s = w.drainStatus;
-        if (s == DRAIN_PROCESSING ||
-            (s != DRAIN_REQUIRED && nowTick <= w.lastDrainedTick))
-            return false;
-        return claimAndDrain(w, s, nowTick, true) == 0;
+        boolean more = false;
+        for (int i = 0; i <= x.shardMask; ++i) {
+            ExpiryWheel<K,V> w = x.shards.get(i);
+            int s;
+            if (w == null || (s = w.drainStatus) == DRAIN_PROCESSING ||
+                (s != DRAIN_REQUIRED && nowTick <= w.lastDrainedTick))
+                continue;
+            if (claimAndDrain(w, s, nowTick, true) == 0)
+                more = true;
+        }
+        return more;
     }
 
     /** The tick for read-side expiry checks: the cached one if a timekeeper runs. */
@@ -4089,18 +4285,19 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /** Gated, lock-free maintenance for size(), isEmpty() and mappingCount() (drainOnRead). */
     private void drainIfDue() {
-        ExpiryWheel<K,V> w;
-        if ((w = wheel) != null)
-            drainOnRead(w, tickAt(ticker.read()));
+        ExpiryIndex<K,V> x;
+        if ((x = index) != null)
+            drainOnRead(x, tickAt(ticker.read()));
     }
 
     /**
-     * Waits until this thread owns the wheel; returns the previous status,
-     * or -1 if this thread is already the drainer (a listener called back
-     * into the map during a drain).
+     * Waits until this thread owns shard w; returns the previous status, or
+     * -1 without waiting if this thread is inside a drain (of any shard of
+     * any map: a listener called back into a map during a drain). Waiting
+     * there could close a cycle of drains waiting for each other.
      */
     private static int acquireDrain(ExpiryWheel<?,?> w) {
-        if (w.drainer == Thread.currentThread())
+        if (isDraining())
             return -1;
         for (int spins = 0;; ++spins) {
             int s = w.drainStatus;
@@ -4120,30 +4317,30 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * overdue list, which every drain processes first.
      */
     private void transferIntake(ExpiryWheel<K,V> w) {
-        final Node<K,V> END = expiryEnd();
-        final Node<K,V>[] slots = w.slots;
+        final TimedNode<K,V> END = expiryEnd();
+        final TimedNode<K,V>[] slots = w.slots;
         final int mask = slots.length - 1;
         final int last = w.lastDrainedTick;
         for (IntakeHead h : w.intake) {
             if (h.head == null)
                 continue;
             @SuppressWarnings("unchecked")
-            Node<K,V> n = (Node<K,V>)U.getAndSetReference(h, INTAKEHEAD, null);
+            TimedNode<K,V> n = (TimedNode<K,V>)U.getAndSetReference(h, INTAKEHEAD, null);
             h.pending = 0;                     // racing pushes may be undercounted once
             while (n != null && n != END) {
-                Node<K,V> next = n.nextExpiry;
+                TimedNode<K,V> next = n.nextExpiry;
                 int d = n.deadline;
                 if (d == 0)
                     unindex(n);
                 else if (d <= last) {
-                    Node<K,V> o = w.overdue;
+                    TimedNode<K,V> o = w.overdue;
                     n.nextExpiry = (o == null) ? END : o;
                     w.overdue = n;
                     ++w.indexed;
                 }
                 else {
                     int i = d & mask;
-                    Node<K,V> s = slots[i];
+                    TimedNode<K,V> s = slots[i];
                     n.nextExpiry = (s == null) ? END : s;
                     slots[i] = n;
                     ++w.indexed;
@@ -4169,7 +4366,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         final long start = (timeBudget > 0L) ? ticker.read() : 0L;
         int expiredN = 0;
         boolean done = false;
-        w.drainer = Thread.currentThread();
+        final int[] draining = DRAINING.get();
+        ++draining[0];                        // this thread now never waits for a drain (DRAINING)
         try {
             boolean walked = walkWheel(w, nowTick, nodeBudget, timeBudget, start);
             handOff(w);                       // the partly filled batch
@@ -4179,7 +4377,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             done = walked && compacted && w.due == null;
             return done;
         } finally {
-            w.drainer = null;
+            --draining[0];
+            w.indexedPublished = w.indexed;   // for the other shards' compaction trigger
             ++w.drainRuns;
             w.lastDrainExpired = expiredN;
         }
@@ -4195,13 +4394,13 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      */
     private boolean walkWheel(ExpiryWheel<K,V> w, int nowTick,
                               int nodeBudget, long timeBudget, long start) {
-        final Node<K,V> END = expiryEnd();
-        final Node<K,V>[] slots = w.slots;
+        final TimedNode<K,V> END = expiryEnd();
+        final TimedNode<K,V>[] slots = w.slots;
         final int mask = slots.length - 1;
         int visited = 0;
         {
             transferIntake(w);       // O(1) per node, no locks; not budgeted
-            for (Node<K,V> r = w.overdue; r != null && r != END; ) {
+            for (TimedNode<K,V> r = w.overdue; r != null && r != END; ) {
                 if (visited >= nodeBudget ||
                     (timeBudget > 0L && (visited & 15) == 15 &&
                      ticker.read() - start > timeBudget)) {
@@ -4210,13 +4409,13 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                     return false;
                 }
                 ++visited;
-                Node<K,V> next = r.nextExpiry;
+                TimedNode<K,V> next = r.nextExpiry;
                 int d = r.deadline;
                 if (d == 0)
                     { unindex(r); --w.indexed; }
                 else if (d > nowTick) {              // extended meanwhile
                     int j = d & mask;
-                    Node<K,V> s = slots[j];
+                    TimedNode<K,V> s = slots[j];
                     r.nextExpiry = (s == null) ? END : s;
                     slots[j] = r;
                 }
@@ -4233,9 +4432,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 from = nowTick - slots.length + 1;
             for (int t = from; t <= nowTick; ++t) {
                 int i = t & mask;
-                Node<K,V> r = slots[i];
+                TimedNode<K,V> r = slots[i];
                 slots[i] = null;
-                Node<K,V> same = null;            // re-filed into this slot
+                TimedNode<K,V> same = null;            // re-filed into this slot
                 while (r != null && r != END) {
                     if (visited >= nodeBudget ||
                         (timeBudget > 0L && (visited & 15) == 15 &&
@@ -4243,7 +4442,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                         // out of budget: put the rest back, resume at tick t
                         slots[i] = r;
                         while (same != null && same != END) {
-                            Node<K,V> nx = same.nextExpiry;
+                            TimedNode<K,V> nx = same.nextExpiry;
                             same.nextExpiry = slots[i];
                             slots[i] = same;
                             same = nx;
@@ -4253,7 +4452,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                         return false;
                     }
                     ++visited;
-                    Node<K,V> next = r.nextExpiry;
+                    TimedNode<K,V> next = r.nextExpiry;
                     int d = r.deadline;
                     if (d == 0)
                         { unindex(r); --w.indexed; }
@@ -4264,7 +4463,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                             same = r;
                         }
                         else {
-                            Node<K,V> s = slots[j];
+                            TimedNode<K,V> s = slots[j];
                             r.nextExpiry = (s == null) ? END : s;
                             slots[j] = r;
                         }
@@ -4313,23 +4512,30 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      */
     private boolean compact(ExpiryWheel<K,V> w, int nodeBudget,
                             long timeBudget, long start) {
-        final Node<K,V>[] slots = w.slots;
+        final TimedNode<K,V>[] slots = w.slots;
         final long credit = w.compactCredit;
         w.compactCredit = 0L;                  // spent by this step (or not needed)
         int i = w.compactSlot;
         if (i < 0) {
+            // Sweep when the whole index (all shards) holds more than twice
+            // the entries plus a slack per shard, and this shard has grown by
+            // a slack since its last sweep. The second test stops a shard
+            // with little garbage from sweeping again and again while the
+            // garbage sits in another shard that has not swept yet.
             long live = Math.max(sumCount(), 0L);
-            if (w.indexed <= 2L * live + Math.max(slots.length, COMPACT_SLACK))
+            long slack = Math.max(slots.length, COMPACT_SLACK);
+            if (w.indexed - w.sweptAt <= slack ||
+                w.owner.indexedTotal(w) <= 2L * live + slack * w.owner.shardsInUse())
                 return true;
             i = 0;
             w.compactSkip = 0;
             ++w.compactions;
         }
-        final Node<K,V> END = expiryEnd();
+        final TimedNode<K,V> END = expiryEnd();
         final long limit = nodeBudget + credit;
         long visited = 0L;
         for (; i < slots.length; ++i) {
-            Node<K,V> pred = null, r = slots[i];
+            TimedNode<K,V> pred = null, r = slots[i];
             int pos = 0;                       // kept nodes before r
             for (int s = w.compactSkip; s > 0 && r != null && r != END; --s, ++pos) {
                 pred = r;                      // validated by the previous step
@@ -4349,12 +4555,13 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                     return false;
                 }
                 ++visited;
-                Node<K,V> next = r.nextExpiry;
+                TimedNode<K,V> next = r.nextExpiry;
                 int d = r.deadline;
-                Node<K,V> p;
+                Node<K,V> p;                   // the key's live node: may be plain
                 boolean garbage = d == 0 ||
                     (p = findNode(r.hash, r.key)) == null ||
-                    (p != r && (p.nextExpiry != null || p.deadline == 0));
+                    (p != r && (!(p instanceof TimedNode<K,V> q) ||   // plain: never expires
+                                q.nextExpiry != null || q.deadline == 0));
                 if (garbage) {
                     if (pred == null)
                         slots[i] = next;
@@ -4377,13 +4584,14 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 slots[i] = null;
         }
         w.compactSlot = -1;
+        w.sweptAt = w.indexed;                 // what this shard holds after its sweep
         return true;
     }
 
     /** A batch of due nodes handed off for expireKey, with the tick they were found due at. */
     static final class DueBatch {
         static final int SIZE = 64;
-        final Node<?,?>[] nodes = new Node<?,?>[SIZE];
+        final TimedNode<?,?>[] nodes = new TimedNode<?,?>[SIZE];
         final int nowTick;
         int n;
         DueBatch next;                      // stack link, set before the push CAS
@@ -4391,7 +4599,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /** Drainer: adds a due node to the batch being filled; publishes full batches. */
-    private void toDue(ExpiryWheel<K,V> w, Node<K,V> r, int nowTick) {
+    private void toDue(ExpiryWheel<K,V> w, TimedNode<K,V> r, int nowTick) {
         --w.indexed;                        // r has left the wheel
         DueBatch b = w.filling;
         if (b != null && b.nowTick != nowTick) {
@@ -4435,7 +4643,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         var failure = new Throwable[1];     // a listener Error: rethrown after the whole batch
         try {
             for (int i = 0; i < b.n; i++)
-                if (expireKey((Node<K,V>)b.nodes[i], b.nowTick, failure))
+                if (expireKey((TimedNode<K,V>)b.nodes[i], b.nowTick, failure))
                     ++removed;
         } finally {
             if (removed != 0)
@@ -4524,7 +4732,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                             K ek;
                             if (e.hash == hash &&
                                 ((ek = e.key) == key || key.equals(ek))) {
-                                if (expiredAt(e.deadline, nowTick)) {
+                                if (expiredAt(deadlineOf(e), nowTick)) {
                                     onExpired(op, e.val);
                                     if (pred != null)
                                         pred.next = e.next;
@@ -4543,7 +4751,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                         TreeNode<K,V> root, p;
                         if ((root = t.root) != null &&
                             (p = root.findTreeNode(hash, key, null)) != null) {
-                            if (expiredAt(p.deadline, nowTick)) {
+                            if (expiredAt(deadlineOf(p), nowTick)) {
                                 onExpired(op, p.val);
                                 if (t.removeTreeNode(p))
                                     unlinkHead(tab, i, untreeify(t.first), op);
@@ -4662,7 +4870,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             return null;
         if (p.val == null)
             return null;
-        int d = p.deadline;
+        int d = deadlineOf(p);
         if (d == 0)
             return EXPIRY_NEVER;
         // expired as get() decides (the cached tick on a factory cache), so that
@@ -4733,10 +4941,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                         if (p != null) {
                             if (!expired(op, p)) {
                                 found = true;
-                                if (!op.keep) {
-                                    setDeadline(p, op.deadline);
-                                    written = p;
-                                }
+                                if (!op.keep)               // same value; a plain node gets a TimedNode copy
+                                    written = store(tab, i, pred, p, p.val, op.deadline, op);
                             }
                             else {
                                 // Expired by this write's (real) clock: remove it now, as
@@ -4797,7 +5003,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * As {@link #expireNow()}, visiting at most budget index nodes; the
+     * As {@link #expireNow()}, visiting at most budget index nodes in each
+     * of the map's expiry shards (one per four CPUs, at least one); the
      * rest is left for later calls.
      *
      * @return the number of entries removed
@@ -4806,18 +5013,23 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     public int expireNow(int budget) {
         if (budget <= 0)
             throw new IllegalArgumentException();
-        ExpiryWheel<K,V> w;
-        if ((w = wheel) == null)
+        ExpiryIndex<K,V> x;
+        if ((x = index) == null)
             return 0;
-        if (acquireDrain(w) < 0)
-            return 0;                      // called from a listener inside a drain
-        boolean done = false;
-        try {
-            done = drain(w, tickAt(ticker.read()), budget, 0L, true);
-            return w.lastDrainExpired;
-        } finally {
-            w.drainStatus = done ? DRAIN_IDLE : DRAIN_REQUIRED;
+        int removed = 0;
+        for (int i = 0; i <= x.shardMask; ++i) {   // one shard at a time, never two
+            ExpiryWheel<K,V> w = x.shards.get(i);
+            if (w == null || acquireDrain(w) < 0)
+                continue;                  // absent, or called from a listener inside a drain
+            boolean done = false;
+            try {
+                done = drain(w, tickAt(ticker.read()), budget, 0L, true);
+                removed += w.lastDrainExpired;
+            } finally {
+                w.drainStatus = done ? DRAIN_IDLE : DRAIN_REQUIRED;
+            }
         }
+        return removed;
     }
 
     /**
@@ -4833,40 +5045,57 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     public long nextExpiryDelay(TimeUnit unit) {
         if (unit == null)
             throw new NullPointerException();
-        ExpiryWheel<K,V> w;
-        if ((w = wheel) == null)
+        ExpiryIndex<K,V> x;
+        if ((x = index) == null)
             return Long.MAX_VALUE;
-        // Never wait for the drain: the caller may hold a bin lock (a compute
-        // function, an under-lock listener) that the drainer is waiting for.
-        int prev = w.drainStatus;
-        if (prev == DRAIN_PROCESSING || w.drainer == Thread.currentThread() ||
-            !U.compareAndSetInt(w, DRAINSTATUS, prev, DRAIN_PROCESSING))
+        // Never wait for a drain: the caller may hold a bin lock (a compute
+        // function, an under-lock listener) that the drainer is waiting for,
+        // or be inside a drain itself.
+        if (isDraining())
             return 0L;
-        try {
-            if (prev == DRAIN_REQUIRED || w.due != null)
+        long min = Long.MAX_VALUE;
+        for (int i = 0; i <= x.shardMask; ++i) {   // one shard at a time, never two
+            ExpiryWheel<K,V> w = x.shards.get(i);
+            if (w == null)
+                continue;
+            int prev = w.drainStatus;
+            if (prev == DRAIN_PROCESSING ||
+                !U.compareAndSetInt(w, DRAINSTATUS, prev, DRAIN_PROCESSING))
                 return 0L;
-            transferIntake(w);
-            if (w.overdue != null)
-                return 0L;
-            long now = ticker.read();
-            int nowTick = tickAt(now);
-            int last = w.lastDrainedTick;
-            Node<K,V>[] slots = w.slots;
-            int mask = slots.length - 1;
-            for (int t = last + 1; t <= nowTick && t - last <= slots.length; ++t)
-                if (slots[t & mask] != null)
+            try {
+                long d = shardDelay(w, prev);
+                if (d == 0L)
                     return 0L;
-            int base = Math.max(last, nowTick);
-            for (int k = 1; k <= slots.length; ++k) {
-                int t = base + k;
-                if (slots[t & mask] != null)
-                    return unit.convert(Math.max(0L, tickStart(t) - now),
-                                        TimeUnit.NANOSECONDS);
+                min = Math.min(min, d);
+            } finally {
+                w.drainStatus = prev;
             }
-            return Long.MAX_VALUE;
-        } finally {
-            w.drainStatus = prev;
         }
+        return (min == Long.MAX_VALUE) ? Long.MAX_VALUE : unit.convert(min, TimeUnit.NANOSECONDS);
+    }
+
+    /** nextExpiryDelay for one shard, owned by the caller: nanoseconds, or Long.MAX_VALUE. */
+    private long shardDelay(ExpiryWheel<K,V> w, int prev) {
+        if (prev == DRAIN_REQUIRED || w.due != null)
+            return 0L;
+        transferIntake(w);
+        if (w.overdue != null)
+            return 0L;
+        long now = ticker.read();
+        int nowTick = tickAt(now);
+        int last = w.lastDrainedTick;
+        TimedNode<K,V>[] slots = w.slots;
+        int mask = slots.length - 1;
+        for (int t = last + 1; t <= nowTick && t - last <= slots.length; ++t)
+            if (slots[t & mask] != null)
+                return 0L;
+        int base = Math.max(last, nowTick);
+        for (int k = 1; k <= slots.length; ++k) {
+            int t = base + k;
+            if (slots[t & mask] != null)
+                return Math.max(0L, tickStart(t) - now);
+        }
+        return Long.MAX_VALUE;
     }
 
     /** mappingCount() without the gated drain; for tests. */
@@ -4883,32 +5112,57 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /**
      * For tests: {indexed nodes, compaction sweeps started, approximate
-     * intake backlog (all stripes)}, read under the drain.
+     * intake backlog (all stripes)}, summed over the shards, each read
+     * while owning it.
      */
     final long[] indexStats() {
-        ExpiryWheel<K,V> w;
-        if ((w = wheel) == null)
-            return new long[3];
-        int prev = acquireDrain(w);
-        try {
-            long pending = 0L;
-            for (IntakeHead h : w.intake)
-                pending += h.pending;
-            return new long[] { w.indexed, w.compactions, pending };
-        } finally {
-            if (prev >= 0)
-                w.drainStatus = prev;
+        ExpiryIndex<K,V> x;
+        long[] r = new long[3];
+        if ((x = index) == null)
+            return r;
+        for (int i = 0; i <= x.shardMask; ++i) {   // one shard at a time, never two
+            ExpiryWheel<K,V> w = x.shards.get(i);
+            if (w == null)
+                continue;
+            int prev = acquireDrain(w);
+            try {
+                long pending = 0L;
+                for (IntakeHead h : w.intake)
+                    pending += h.pending;
+                r[0] += w.indexed;
+                r[1] += w.compactions;
+                r[2] += pending;
+            } finally {
+                if (prev >= 0)
+                    w.drainStatus = prev;
+            }
         }
+        return r;
+    }
+
+    /** Number of expiry shards in use; for tests. */
+    final int expiryShardsInUse() {
+        ExpiryIndex<K,V> x;
+        return ((x = index) == null) ? 0 : x.shardsInUse();
     }
 
     /**
-     * Returns a snapshot of this map's expiry counters (design §9.6).
+     * Returns a snapshot of this map's expiry counters (design §9.6),
+     * summed over the shards.
      */
     public ExpiryStats expiryStats() {
-        ExpiryWheel<K,V> w;
-        if ((w = wheel) == null)
+        ExpiryIndex<K,V> x;
+        if ((x = index) == null)
             return new ExpiryStats(0L, 0L, 0L);
-        return new ExpiryStats(w.expired.sum(), w.drainRuns, w.budgetExhausted);
+        long runs = 0L, exhausted = 0L;
+        for (int i = 0; i <= x.shardMask; ++i) {
+            ExpiryWheel<K,V> w = x.shards.get(i);
+            if (w != null) {
+                runs += w.drainRuns;
+                exhausted += w.budgetExhausted;
+            }
+        }
+        return new ExpiryStats(x.expired.sum(), runs, exhausted);
     }
 
     /*
@@ -4921,7 +5175,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     abstract static class IntakeHeadValue extends IntakeHeadPadding {
-        volatile Node<?,?> head;    // Treiber stack through Node.nextExpiry
+        volatile TimedNode<?,?> head;    // Treiber stack through Node.nextExpiry
         int pending;                // approximate: pushes since the last transfer (racy, plain)
     }
 
@@ -4931,22 +5185,77 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     /**
-     * The expiry index: lock-free intake stacks written by any thread,
-     * plus wheel slots owned by whichever thread holds drainStatus ==
-     * DRAIN_PROCESSING (the CAS/volatile write on drainStatus hands the
-     * slots from one drainer to the next).
+     * The expiry index of a map: up to EXPIRY_SHARDS independent shards,
+     * each a complete wheel (intake, slots, drain status, compaction). A
+     * writer files into the shard chosen by its thread probe (as counter
+     * cells are chosen), and drains its own shard first, so several threads
+     * file and drain in parallel instead of all waiting for one drainer.
+     *
+     * Correctness does not depend on which shard holds a node: a node is in
+     * at most one list (filing claims the node itself, CAS on nextExpiry),
+     * expiry re-checks by key under the bin lock, and compaction judges a
+     * node by the table alone. Shards are created on first use, so a map
+     * written by one thread has one shard. A thread never holds two shards
+     * at once, and never waits for a shard while it drains another (see
+     * DRAINING): no shard can wait for another in a cycle.
      */
-    static final class ExpiryWheel<K,V> {
-        final IntakeHead[] intake;
-        final int intakeMask;
-        final Node<K,V>[] slots;            // drainer only
-        Node<K,V> overdue;                  // drainer only: due before lastDrainedTick
+    static final class ExpiryIndex<K,V> {
+        final AtomicReferenceArray<ExpiryWheel<K,V>> shards;
+        final int shardMask;
+        final int slotCount;
+        /** Entries removed because they expired, by any shard (expiryStats). */
+        final LongAdder expired = new LongAdder();
+
+        ExpiryIndex(int shardCount, int slotCount) {
+            int n = 1;
+            while (n < shardCount && n < MAX_EXPIRY_SHARDS)    // a power of two, at least 1
+                n <<= 1;
+            this.shards = new AtomicReferenceArray<>(n);
+            this.shardMask = n - 1;
+            this.slotCount = slotCount;
+        }
+
+        /**
+         * Index nodes held by all shards: the drainer's own count for w,
+         * the last published count for the others (compaction trigger).
+         */
+        long indexedTotal(ExpiryWheel<K,V> w) {
+            long total = 0L;
+            for (int i = 0; i <= shardMask; ++i) {
+                ExpiryWheel<K,V> s = shards.get(i);
+                if (s != null)
+                    total += (s == w) ? w.indexed : s.indexedPublished;
+            }
+            return total;
+        }
+
+        /** Shards created so far. */
+        int shardsInUse() {
+            int n = 0;
+            for (int i = 0; i <= shardMask; ++i)
+                if (shards.get(i) != null)
+                    ++n;
+            return n;
+        }
+    }
+
+    /*
+     * Padding around the shard fields that every timed write reads (its
+     * drain gate and the due stack): the same inheritance-based padding as
+     * IntakeHead. Without it they shared cache lines with fields the drainer
+     * writes for every node it moves (indexed, compactCredit), and with
+     * several shards each write read several such lines: 52 % of the time
+     * of 16 threads inserting with a TTL went to reading them.
+     * (@Contended is ignored outside java.base unless -XX:-RestrictContended.)
+     */
+    abstract static class WheelGatePadding {
+        long p00, p01, p02, p03, p04, p05, p06, p07,
+             p08, p09, p10, p11, p12, p13, p14, p15;
+    }
+
+    abstract static class WheelGate extends WheelGatePadding {
         volatile int lastDrainedTick;       // every slot up to here is drained
         volatile int drainStatus;           // DRAIN_IDLE / REQUIRED / PROCESSING
-        final LongAdder expired = new LongAdder();
-        volatile long drainRuns;            // written by the drainer only
-        volatile long budgetExhausted;      // written by the drainer only
-        int lastDrainExpired;               // drainer only
         /**
          * Due nodes handed off by the drainer, waiting for expireKey:
          * a Treiber stack of batches that any thread may pop (design
@@ -4954,27 +5263,56 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
          * of expiry, so its throughput grows with the writers.
          */
         volatile DueBatch due;
+    }
+
+    abstract static class WheelGatePadded extends WheelGate {
+        long q00, q01, q02, q03, q04, q05, q06, q07,
+             q08, q09, q10, q11, q12, q13, q14, q15;
+    }
+
+    /**
+     * One shard of the expiry index: lock-free intake stacks written by any
+     * thread, plus wheel slots owned by whichever thread holds drainStatus
+     * == DRAIN_PROCESSING (the CAS/volatile write on drainStatus hands the
+     * slots from one drainer to the next).
+     */
+    static final class ExpiryWheel<K,V> extends WheelGatePadded {
+        final ExpiryIndex<K,V> owner;
+        final IntakeHead[] intake;
+        final int intakeMask;
+        final TimedNode<K,V>[] slots;            // drainer only
+        TimedNode<K,V> overdue;                  // drainer only: due before lastDrainedTick
+        // lastDrainedTick, drainStatus, due: in WheelGate (padded)
+        final LongAdder expired;            // the index's (shared by all shards)
+        volatile long drainRuns;            // written by the drainer only
+        volatile long budgetExhausted;      // written by the drainer only
+        int lastDrainExpired;               // drainer only
         DueBatch filling;                   // drainer only: batch being filled
-        volatile Thread drainer;            // the thread inside drain(), or null
         /* Index compaction (compact()); all drainer only. */
         long indexed;                       // nodes in slots and overdue
+        /** indexed as of this shard's last drain, for the other shards. */
+        volatile long indexedPublished;
         int compactSlot = -1;               // slot the sweep resumes at; -1: no sweep
         int compactSkip;                    // kept nodes at that slot's head
         long compactions;                   // sweeps started
         long compacted;                     // nodes unlinked by sweeps
+        long sweptAt;                       // indexed when this shard's last sweep ended
         long compactCredit;                 // extra visits owed to the sweep: 2 per intake node
 
         @SuppressWarnings("unchecked")
-        ExpiryWheel(int nowTick, int slotCount) {
-            int s = 1;
-            while (s < NCPU && s < 64)
+        ExpiryWheel(int nowTick, ExpiryIndex<K,V> owner) {
+            int s = 1;                      // intake stripes, split across the shards
+            int perShard = Math.max(1, NCPU / (owner.shardMask + 1));
+            while (s < perShard && s < 64)
                 s <<= 1;
             IntakeHead[] in = new IntakeHead[s];
             for (int i = 0; i < s; ++i)
                 in[i] = new IntakeHead();
+            this.owner = owner;
+            this.expired = owner.expired;
             this.intake = in;
             this.intakeMask = s - 1;
-            this.slots = (Node<K,V>[])new Node<?,?>[slotCount];
+            this.slots = (TimedNode<K,V>[])new TimedNode<?,?>[owner.slotCount];
             this.lastDrainedTick = nowTick;
         }
 
@@ -4982,7 +5320,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
          * Pushes a node claimed by file() onto this thread's stripe.
          * Returns the stripe's approximate backlog.
          */
-        int push(Node<K,V> n) {
+        int push(TimedNode<K,V> n) {
             int probe;
             if ((probe = getProbe()) == 0) {
                 ThreadLocalRandom.current();     // force initialization
@@ -4990,7 +5328,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             }
             IntakeHead h = intake[probe & intakeMask];
             for (;;) {
-                Node<?,?> top = h.head;
+                TimedNode<?,?> top = h.head;
                 n.nextExpiry = (top == null) ? expiryEnd() : castNode(top);
                 if (U.compareAndSetReference(h, INTAKEHEAD, top, n))
                     return ++h.pending;
@@ -4999,8 +5337,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         }
 
         @SuppressWarnings("unchecked")
-        private static <K,V> Node<K,V> castNode(Node<?,?> n) {
-            return (Node<K,V>)n;
+        private static <K,V> TimedNode<K,V> castNode(TimedNode<?,?> n) {
+            return (TimedNode<K,V>)n;
         }
     }
 
@@ -5163,7 +5501,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     static <K,V> Node<K,V> untreeify(Node<K,V> b) {
         Node<K,V> hd = null, tl = null;
         for (Node<K,V> q = b; q != null; q = q.next) {
-            Node<K,V> p = carryDeadline(new Node<K,V>(q.hash, q.key, q.val), q);
+            Node<K,V> p = copyOf(q, null);      // a TimedNode copy if q has a deadline
             if (tl == null)
                 hd = p;
             else
@@ -5178,7 +5516,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /**
      * Nodes for use in TreeBins.
      */
-    static final class TreeNode<K,V> extends Node<K,V> {
+    static final class TreeNode<K,V> extends TimedNode<K,V> {   // tree bins are rare: always timed-capable
         TreeNode<K,V> parent;  // red-black tree links
         TreeNode<K,V> left;
         TreeNode<K,V> right;
@@ -5889,7 +6227,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             for (;;) {
                 Node<K,V>[] t; int i, n;  // must use locals in checks
                 if (e != null) {
-                    if (!expiredAt(e.deadline, expiryTick))
+                    if (!expiredAt(deadlineOf(e), expiryTick))
                         return next = e;
                     e = e.next;         // skip an expired entry (reads only hide, design §6.2)
                     continue;
@@ -7500,7 +7838,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             for (;;) {
                 Node<K,V>[] t; int i, n;
                 if (e != null) {
-                    if (!expiredAt(e.deadline, expiryTick))
+                    if (!expiredAt(deadlineOf(e), expiryTick))
                         return next = e;
                     e = e.next;         // skip an expired entry (reads only hide, design §6.2)
                     continue;
@@ -8999,20 +9337,21 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         = U.objectFieldOffset(ObservableConcurrentHashMap.class, "cellsBusy");
     private static final long CELLVALUE
         = U.objectFieldOffset(CounterCellValue.class, "value");
-    private static final long WHEEL
-        = U.objectFieldOffset(ObservableConcurrentHashMap.class, "wheel");
+    private static final long INDEX
+        = U.objectFieldOffset(ObservableConcurrentHashMap.class, "index");
+    // TimedNode fields: use only on references typed TimedNode (see TimedNode)
     private static final long NEXTEXPIRY
-        = U.objectFieldOffset(Node.class, "nextExpiry");
+        = U.objectFieldOffset(TimedNode.class, "nextExpiry");
     private static final long DEADLINE
-        = U.objectFieldOffset(Node.class, "deadline");
+        = U.objectFieldOffset(TimedNode.class, "deadline");
     private static final long LISTENERS
         = U.objectFieldOffset(ObservableConcurrentHashMap.class, "listeners");
     private static final long INTAKEHEAD
         = U.objectFieldOffset(IntakeHeadValue.class, "head");
     private static final long DRAINSTATUS
-        = U.objectFieldOffset(ExpiryWheel.class, "drainStatus");
+        = U.objectFieldOffset(WheelGate.class, "drainStatus");
     private static final long DUE
-        = U.objectFieldOffset(ExpiryWheel.class, "due");
+        = U.objectFieldOffset(WheelGate.class, "due");
     private static final long ABASE = U.arrayBaseOffset(Node[].class);
     private static final int ASHIFT;
 
