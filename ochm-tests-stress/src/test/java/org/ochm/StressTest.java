@@ -46,6 +46,8 @@ class StressTest {
     static final int THREADS = Math.max(4, Runtime.getRuntime().availableProcessors());
     /** Async delivery must keep up with THREADS writers: the event shadows need every event. */
     static final int EVENT_THREADS = Math.max(4, THREADS / 2);
+    /** Per event thread; -Dstress.eventQueue=256 forces rejections, to exercise their checks. */
+    static final int EVENT_QUEUE = Integer.getInteger("stress.eventQueue", 1 << 18);
     static final int OWNED_KEYS = 2_000;        // per owner thread
     static final int SHARED_KEYS = 64;
     static final long DEFAULT_TTL = Duration.ofMillis(400).toNanos();
@@ -297,7 +299,7 @@ class StressTest {
     long modelRound(FactoryConfig.TimekeeperMode mode, long lag, int round, long nanos) throws Exception {
         var err = new Errors();
         try (var f = CacheFactory.create(FactoryConfig.builder().name("stress-" + round)
-                .timekeeper(mode).eventQueueCapacity(1 << 18).eventThreads(EVENT_THREADS).build())) {
+                .timekeeper(mode).eventQueueCapacity(EVENT_QUEUE).eventThreads(EVENT_THREADS).build())) {
             Cache<Integer, Integer> c = f.getCache("c", CacheConfig.<Integer, Integer>builder()
                 .defaultTtl(Duration.ofNanos(DEFAULT_TTL)).initialCapacity(16).build());
             var underLock = new EventShadow("underLock", true);
@@ -343,12 +345,9 @@ class StressTest {
                 }
             err.assertNone(mode + " round " + round + " (final state)");
 
-            assertEquals(List.of(), List.copyOf(underLock.errors), "under-lock event transitions");
+            assertEquals(List.of(), underLock.errorsOutsideGaps(), "under-lock event transitions");
             assertEquals(actual, underLock.shadow, "under-lock shadow equals the map");
-            assertEquals(0, async.rejected.sum(), "no async event rejected (queue sized for the test)");
-            assertEquals(List.of(), List.copyOf(async.errors), "async event transitions");
-            assertEquals(actual, async.shadow, "async shadow equals the map");
-            assertEquals(underLock.events.sum(), async.events.sum(), "same events, async");
+            assertAsyncShadow(async, underLock, actual, c);
             assertEquals(underLock.events.sum(), afterLock.events.sum(), "same events, after-lock");
             assertEquals(underLock.expired.sum(), c.expiryStats().expiredCount(), "EXPIRED deletes = expiredCount");
 
@@ -366,7 +365,7 @@ class StressTest {
     void clearRacingWritersKeepsEventsConsistent() throws Exception {
         var err = new Errors();
         try (var f = CacheFactory.create(FactoryConfig.builder().name("stress-clear")
-                .eventQueueCapacity(1 << 18).eventThreads(EVENT_THREADS).build())) {
+                .eventQueueCapacity(EVENT_QUEUE).eventThreads(EVENT_THREADS).build())) {
             Cache<Integer, Integer> c = f.getCache("c", CacheConfig.<Integer, Integer>builder()
                 .defaultTtl(Duration.ofNanos(DEFAULT_TTL)).clearEvents(ClearEvents.PER_ENTRY).build());
             var underLock = new EventShadow("underLock", true);
@@ -395,13 +394,30 @@ class StressTest {
             while (c.expireNow() > 0) { }
             assertTrue(f.flushEvents(Duration.ofSeconds(30)));
             Map<Integer, Integer> actual = new HashMap<>(c);
-            assertEquals(List.of(), List.copyOf(underLock.errors));
+            assertEquals(List.of(), underLock.errorsOutsideGaps());
             assertEquals(actual, underLock.shadow);
-            assertEquals(0, async.rejected.sum());
-            assertEquals(List.of(), List.copyOf(async.errors));
-            assertEquals(actual, async.shadow);
-            System.out.printf("clearRacingWriters: %,d ops, %,d clears%n", ops.sum(), clears.get());
+            assertAsyncShadow(async, underLock, actual, c);
+            System.out.printf("clearRacingWriters: %,d ops, %,d clears, %,d async events rejected%n",
+                ops.sum(), clears.get(), async.rejected.sum());
         }
+    }
+
+    /**
+     * What ASYNC delivery guarantees (decision D8): every event is either
+     * delivered, in per-key order, or rejected and reported through
+     * rejectItem. Keys with a rejected event have a known gap and are left
+     * out; every other key must replay exactly. Rejections are rare with
+     * the sized event threads, but possible in long runs.
+     */
+    static void assertAsyncShadow(EventShadow async, EventShadow underLock, Map<Integer, Integer> actual,
+                                  Cache<Integer, Integer> c) {
+        assertEquals(underLock.events.sum(), async.events.sum() + async.rejected.sum(),
+            "every event delivered or rejected");
+        assertEquals(async.rejected.sum(), c.stats().rejectedEvents(), "every rejection reported once");
+        assertTrue(async.rejected.sum() == 0 || !async.gapped.isEmpty(), "rejections name their keys");
+        assertEquals(List.of(), async.errorsOutsideGaps(), "async event transitions (keys without a rejection)");
+        assertEquals(async.outsideGaps(actual), async.outsideGaps(async.shadow),
+            "async shadow equals the map (keys without a rejection)");
     }
 
     /**

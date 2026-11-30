@@ -1008,11 +1008,20 @@ They are delivered after the current listener returns, never recursively.
 - This bounds the stack depth and keeps one thread's events in program order.
 - Valkey's post-notification jobs follow the same idea.
 
-**Cost.** The common path costs one `ThreadLocal.get` and two field writes.
-- The `ThreadLocal` holds one object per thread, created once and never removed.
-- The queue is allocated only the first time a listener on that thread writes.
+**Cost.** The common path costs one `ThreadLocal.get` and two array stores.
+- The `ThreadLocal` holds one small array per thread, created once and never removed.
+- The queue is allocated only when a listener writes during a delivery, and dropped when that
+  delivery ends, so a burst never leaves a large array behind.
 - The first version set and removed a `ThreadLocal` and allocated a queue on every write. Removing
   that took mode B from 7.8 to 13.1 ops/µs (put+remove, one thread, higher is better).
+
+**Only JDK types per thread** (fixed 2026-11-30).
+- The per-thread value is an `Object[]` holding a flag and an `ArrayDeque`. OCHM objects are in it
+  only while a delivery runs.
+- It used to be an object of an OCHM class. That pinned OCHM's class loader in every long-lived
+  thread that delivered an event: in an application server, a pooled worker kept an undeployed
+  application's class loader alive.
+- `ClassLoaderReleaseTest` checks this.
 
 ### 10.6 Mode D: the dispatcher
 
@@ -1393,6 +1402,7 @@ When writes stop, only the factory cache empties itself.
 | `EventTest` | 20 | what each operation reports; lite and per-key registrations; flattening; a multi-threaded mode-A replay against a model; listener `Error`s on writes, expiry drains and `clear()` leaving the map consistent |
 | `FactoryTest` | 23 | registry, schemes, conflicts, destroy and close, one thread for many caches, cached tick against the real clock, fallback, `MANUAL` and `OFF`, timely expiry by the real thread, identity in the timekeeper's work list, destroyed caches kept off it (also while a destroy races the first TTL write), an entry reported gone by `setTtl`/`getTtl` staying gone for reads on the cached tick |
 | `AsyncEventTest` | 15 | mode D: queue order with wrap-around, rejection and `rejectItem`, per-key order across modes A, B and D, destroy and flush, thread lifecycle, a multi-threaded replay |
+| `ClassLoaderReleaseTest` | 1 | a long-lived thread that delivered a `SYNC_AFTER_LOCK` event does not keep an undeployed application's class loader reachable |
 | `DifferentialTest` | 3 | 300 K random operations against the JDK map, without TTLs, with a long default TTL, and with mixed never-expiring entries; the results must be identical |
 | `ochm-tests-stress` | 4 | per-thread model checking of 13 operations with random TTLs, with and without a timekeeper; event shadows in every delivery mode must equal the map; `clear()` races; the index and the intake stay bounded under full-speed put+remove |
 | `ochm-samples` | 19 | six real uses: sessions, rate limiting, deduplication, read-through, a secondary index, a change feed |
@@ -1409,6 +1419,7 @@ When writes stop, only the factory cache empties itself.
 - read-path maintenance without removal, and `nextExpiryDelay` without waiting (§9.1): both deadlock tests fail on the code before the fix;
 - `setTtl` removing, and `getTtl` reading on the cached tick (§11.3): the test fails without it.
 - holding a listener `Error` back until the bookkeeping is done (§10.1): all three tests fail without it.
+- keeping only JDK types in the per-thread delivery state (§10.5): the class-loader test fails without it.
 
 **Long run.** A stress run of 600 s per test, about 20 billion operations, passed.
 
@@ -1452,6 +1463,7 @@ Made later, from measurements or tests:
 | reads never remove entries or wait for a drain | §9.1 |
 | a write that finds an entry expired removes it; `getTtl` uses the read clock | §11.3 |
 | a listener `Error` is rethrown only after the operation is complete | §10.1 |
+| per-thread delivery state holds only JDK types | §10.5 |
 
 ---
 

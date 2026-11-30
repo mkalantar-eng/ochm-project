@@ -223,38 +223,42 @@ final class ListenerSupport {
      * delivered after the current listener returns, never recursively.
      *
      * Cost on the common path (no nesting): one ThreadLocal.get of a
-     * per-thread state object that is created once and never removed, and
-     * two plain field writes. The queue is allocated only the first time
-     * a listener on this thread writes to a map.
+     * per-thread state array that is created once and never removed, and
+     * two array stores. The queue is allocated only when a listener writes
+     * to a map during a delivery, and dropped when that delivery ends.
+     *
+     * The state holds only JDK types (an Object[] with the active flag and
+     * an ArrayDeque), and OCHM objects only while a delivery runs. A
+     * long-lived thread (a container's pooled worker) therefore never pins
+     * the class loader that loaded OCHM, so an undeployed application can be
+     * collected. (A per-thread object of an OCHM class did pin it.)
      */
-    private static final class Delivering {
-        boolean active;
-        Queue<Object> queue;                // (Registration[], MapEvent) pairs, flattened
-    }
+    private static final int ACTIVE = 0, QUEUE = 1;
 
-    private static final ThreadLocal<Delivering> STATE = ThreadLocal.withInitial(Delivering::new);
+    private static final ThreadLocal<Object[]> STATE = ThreadLocal.withInitial(() -> new Object[2]);
 
     /**
      * Delivers mode-B events in order; nested deliveries are queued
      * (flattened). Returns the first listener Error, or null: every queued
      * event is still delivered.
      */
+    @SuppressWarnings("unchecked")
     static Throwable deliverAfterLock(Registration[] regs, MapEvent<?,?> e1, MapEvent<?,?> e2) {
         var d = STATE.get();
-        if (d.active) {                        // inside a listener: queue, don't nest
-            var q = d.queue;
+        if (d[ACTIVE] != null) {               // inside a listener: queue, don't nest
+            var q = (Queue<Object>) d[QUEUE];  // (Registration[], MapEvent) pairs, flattened
             if (q == null)
-                d.queue = q = new ArrayDeque<>();
+                d[QUEUE] = q = new ArrayDeque<>();
             if (e1 != null) { q.add(regs); q.add(e1); }
             if (e2 != null) { q.add(regs); q.add(e2); }
             return null;
         }
-        d.active = true;
+        d[ACTIVE] = Boolean.TRUE;
         Throwable failure = null;
         try {
             if (e1 != null) failure = first(failure, deliver(regs, Delivery.SYNC_AFTER_LOCK, e1));
             if (e2 != null) failure = first(failure, deliver(regs, Delivery.SYNC_AFTER_LOCK, e2));
-            var q = d.queue;
+            var q = (Queue<Object>) d[QUEUE];
             if (q != null) {
                 for (Object r; (r = q.poll()) != null; )
                     failure = first(failure,
@@ -262,10 +266,8 @@ final class ListenerSupport {
             }
             return failure;
         } finally {
-            d.active = false;
-            var q = d.queue;
-            if (q != null)
-                q.clear();                     // only after an exception escaped deliver
+            d[ACTIVE] = null;
+            d[QUEUE] = null;                   // never keep a grown queue, or its contents
         }
     }
 }

@@ -906,13 +906,14 @@ wait and never take a bin lock (architecture §9.1).
 - Before 2026-11-30 the `Error` escaped at once and left entries that were never removed, with wrong
   counts. Fixed.
 
-**8.36 Class-loader retention on long-lived threads.**
-- Delivering a `SYNC_AFTER_LOCK` event leaves a small per-thread object (a `ThreadLocal` value) on
-  the writing thread.
-- In an application server, a pooled worker thread that delivered such an event therefore keeps the
-  class loader of the deployment that loaded OCHM after it is undeployed.
-- Put OCHM on the server's class path rather than in each deployment, or don't use `SYNC_AFTER_LOCK`
-  listeners from container threads. (Found in the 2026-11-30 review; not yet fixed.)
+**8.36 Redeploying in an application server.**
+- OCHM keeps no per-thread state that pins its class loader. A `SYNC_AFTER_LOCK` delivery leaves on
+  the writing thread only a small array of JDK types.
+- So a container's pooled worker threads do not keep an undeployed application's class loader alive
+  (tested by `ClassLoaderReleaseTest`).
+- What does keep it alive is a factory that is not closed (§8.37). Close your factories when the
+  application stops.
+- Before 2026-11-30, that per-thread value was an OCHM object and pinned the class loader. Fixed.
 
 **8.37 Factories that are never closed are never collected.** The timekeeper thread, and the event
 threads once started, reference their factory, and the factory references all its caches. A

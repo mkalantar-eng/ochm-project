@@ -1289,9 +1289,41 @@ Committed on request (*"fix the listener Error bug, update relevant docs, then c
 ---
 
 
+## 50. Class-loader fix; long stress run on 16 CPUs
+
+*"do 4 and 6 now"* (4: the class-loader leak from §49; 6: a long stress run on the 16-CPU VM)
+
+**4. Class-loader leak fixed.**
+- **Change:** the mode-B per-thread state in `ListenerSupport` is now an `Object[]` holding a flag and an `ArrayDeque`, so only JDK types stay on the thread. OCHM objects are in it only while a delivery runs.
+- **Why:** it used to be a `Delivering` object, an OCHM class. Every long-lived thread that delivered an event therefore pinned OCHM's class loader, so an application server's pooled worker kept an undeployed application alive.
+- **Also:** the flattening queue is now dropped when its delivery ends, so a burst no longer leaves a large array on the thread.
+- **Test:** new `ClassLoaderReleaseTest` loads OCHM and a listener in a fresh class loader, delivers on the test's own (long-lived) thread, drops the loader, and checks it is collected. It fails on the previous code.
+- **Docs:** manual pitfall 8.36, architecture §10.5, §16, §17.
+
+**6. Long stress run (600 s per test, 16 CPUs).**
+- **First run:** removeChurn (4.37 billion pairs) and clearRacing (5.13 billion ops) passed. The two model tests failed, with no model errors: a few async events were rejected (9 and 9,912), and the test required zero. Rejection when a queue is full is the design (D8); more event threads made it rare, not impossible.
+- **Test change:** the stress test now checks what D8 guarantees.
+  - Every event is delivered or rejected, and every rejection is reported once (`rejectItem`, `CacheStats.rejectedEvents`).
+  - Keys without a rejected event must replay exactly; keys with one have a known gap and are excluded.
+  - New `-Dstress.eventQueue` option: with 256 slots per thread, 4.3 million rejections, still all exact.
+- **Second run:** the two model tests failed again, on `flushEvents` timing out. This was my own bug in the new test helper: it capped the kept errors with `ConcurrentLinkedQueue.size()`, which walks the queue, and a gapped key produces an error per later event. The helper now keeps the first error per key: bounded, and constant time.
+- **Third run, all 4 tests passed, about 23.7 billion operations:**
+  - model-checked without timekeeper: 7.24 billion checked operations, 96 rounds;
+  - with timekeeper: 7.32 billion, 97 rounds;
+  - clearRacing: 5.08 billion operations, 202,138 clears, 0 rejected;
+  - removeChurn: 4.04 billion put+remove, index peak 10,002 (bound 112,768), intake peak 259,913 (bound 4.2 M).
+
+**Checks:** 96 unit, 19 sample and 4 stress tests pass.
+
+Committed on request (*"commit it"*), with this transcript; to be pushed by the user.
+
+---
+
+
 ## Appendix: open items at the end of the session
 
-- Everything through §49 is committed; §49 is not pushed yet (no GitHub credentials on the 16-CPU VM). The rewritten history (without the session log) was force-pushed by the user before that.
+- §50 is committed, not pushed from the VM (the user pushes).
+- Everything through §49 is committed and pushed (`origin/master` at a3fef37; the user pushed §49). The rewritten history (without the session log) was force-pushed by the user before that.
 - Decision pending from the user: `TimedNode` (c).
 - Through §42:
   - steps 1–2 (§37);
