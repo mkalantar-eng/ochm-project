@@ -44,6 +44,8 @@ class StressTest {
     static final long SECONDS = Long.getLong("stress.seconds", 6);
     static final long TICK = 1L << ObservableConcurrentHashMap.TICK_SHIFT;
     static final int THREADS = Math.max(4, Runtime.getRuntime().availableProcessors());
+    /** Async delivery must keep up with THREADS writers: the event shadows need every event. */
+    static final int EVENT_THREADS = Math.max(4, THREADS / 2);
     static final int OWNED_KEYS = 2_000;        // per owner thread
     static final int SHARED_KEYS = 64;
     static final long DEFAULT_TTL = Duration.ofMillis(400).toNanos();
@@ -295,7 +297,7 @@ class StressTest {
     long modelRound(FactoryConfig.TimekeeperMode mode, long lag, int round, long nanos) throws Exception {
         var err = new Errors();
         try (var f = CacheFactory.create(FactoryConfig.builder().name("stress-" + round)
-                .timekeeper(mode).eventQueueCapacity(1 << 18).build())) {
+                .timekeeper(mode).eventQueueCapacity(1 << 18).eventThreads(EVENT_THREADS).build())) {
             Cache<Integer, Integer> c = f.getCache("c", CacheConfig.<Integer, Integer>builder()
                 .defaultTtl(Duration.ofNanos(DEFAULT_TTL)).initialCapacity(16).build());
             var underLock = new EventShadow("underLock", true);
@@ -364,7 +366,7 @@ class StressTest {
     void clearRacingWritersKeepsEventsConsistent() throws Exception {
         var err = new Errors();
         try (var f = CacheFactory.create(FactoryConfig.builder().name("stress-clear")
-                .eventQueueCapacity(1 << 18).build())) {
+                .eventQueueCapacity(1 << 18).eventThreads(EVENT_THREADS).build())) {
             Cache<Integer, Integer> c = f.getCache("c", CacheConfig.<Integer, Integer>builder()
                 .defaultTtl(Duration.ofNanos(DEFAULT_TTL)).clearEvents(ClearEvents.PER_ENTRY).build());
             var underLock = new EventShadow("underLock", true);

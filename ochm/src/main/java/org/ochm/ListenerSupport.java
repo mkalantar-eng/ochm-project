@@ -149,9 +149,31 @@ final class ListenerSupport {
 
     // ---------------- delivery
 
-    /** Calls the listener method matching the event; logs listener exceptions. */
+    /*
+     * Listener failures. A RuntimeException is logged and forgotten. An Error
+     * (AssertionError, StackOverflowError, OutOfMemoryError, ...) is returned
+     * instead of thrown: the other listeners still get the event, the map
+     * finishes the write's bookkeeping (indexing, counting, removal), and only
+     * then rethrows it to the thread that made the change. Thrown at once, it
+     * left entries never indexed for expiry (never removed) and counts wrong.
+     */
+
+    /** Combines failures: the first one, with later ones added as suppressed. */
+    static Throwable first(Throwable f, Throwable t) {
+        if (t == null || t == f)
+            return f;
+        if (f == null)
+            return t;
+        f.addSuppressed(t);
+        return f;
+    }
+
+    /**
+     * Calls the listener method matching the event. Logs a RuntimeException;
+     * returns an Error (see above), or null.
+     */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    static void invoke(Registration r, MapEvent<?,?> std) {
+    static Throwable invoke(Registration r, MapEvent<?,?> std) {
         MapEvent e = r.lite ? std.lite() : std;
         MapListener l = r.listener;
         try {
@@ -162,26 +184,37 @@ final class ListenerSupport {
             }
         } catch (RuntimeException ex) {
             LOG.log(System.Logger.Level.WARNING, "MapListener " + l + " failed on " + e, ex);
+        } catch (Error err) {
+            return err;
         }
+        return null;
     }
 
-    /** Tells a mode-D registration that event e was rejected (decision D8). */
+    /**
+     * Tells a mode-D registration that event e was rejected (decision D8).
+     * Logs a RuntimeException; returns an Error, or null.
+     */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    static void reject(Registration r, MapEvent<?,?> std) {
+    static Throwable reject(Registration r, MapEvent<?,?> std) {
         MapEvent e = r.lite ? std.lite() : std;
         MapListener l = r.listener;
         try {
             l.rejectItem(e);
         } catch (RuntimeException ex) {
             LOG.log(System.Logger.Level.WARNING, "MapListener " + l + " failed in rejectItem for " + e, ex);
+        } catch (Error err) {
+            return err;
         }
+        return null;
     }
 
-    /** Delivers to every registration of the given mode. */
-    static void deliver(Registration[] regs, Delivery mode, MapEvent<?,?> e) {
+    /** Delivers to every registration of the given mode; returns the first Error, or null. */
+    static Throwable deliver(Registration[] regs, Delivery mode, MapEvent<?,?> e) {
+        Throwable failure = null;
         for (var r : regs)
             if (r.delivery == mode)
-                invoke(r, e);
+                failure = first(failure, invoke(r, e));
+        return failure;
     }
 
     /*
@@ -201,8 +234,12 @@ final class ListenerSupport {
 
     private static final ThreadLocal<Delivering> STATE = ThreadLocal.withInitial(Delivering::new);
 
-    /** Delivers mode-B events in order; nested deliveries are queued (flattened). */
-    static void deliverAfterLock(Registration[] regs, MapEvent<?,?> e1, MapEvent<?,?> e2) {
+    /**
+     * Delivers mode-B events in order; nested deliveries are queued
+     * (flattened). Returns the first listener Error, or null: every queued
+     * event is still delivered.
+     */
+    static Throwable deliverAfterLock(Registration[] regs, MapEvent<?,?> e1, MapEvent<?,?> e2) {
         var d = STATE.get();
         if (d.active) {                        // inside a listener: queue, don't nest
             var q = d.queue;
@@ -210,17 +247,20 @@ final class ListenerSupport {
                 d.queue = q = new ArrayDeque<>();
             if (e1 != null) { q.add(regs); q.add(e1); }
             if (e2 != null) { q.add(regs); q.add(e2); }
-            return;
+            return null;
         }
         d.active = true;
+        Throwable failure = null;
         try {
-            if (e1 != null) deliver(regs, Delivery.SYNC_AFTER_LOCK, e1);
-            if (e2 != null) deliver(regs, Delivery.SYNC_AFTER_LOCK, e2);
+            if (e1 != null) failure = first(failure, deliver(regs, Delivery.SYNC_AFTER_LOCK, e1));
+            if (e2 != null) failure = first(failure, deliver(regs, Delivery.SYNC_AFTER_LOCK, e2));
             var q = d.queue;
             if (q != null) {
                 for (Object r; (r = q.poll()) != null; )
-                    deliver((Registration[]) r, Delivery.SYNC_AFTER_LOCK, (MapEvent<?,?>) q.poll());
+                    failure = first(failure,
+                        deliver((Registration[]) r, Delivery.SYNC_AFTER_LOCK, (MapEvent<?,?>) q.poll()));
             }
+            return failure;
         } finally {
             d.active = false;
             var q = d.queue;

@@ -118,7 +118,7 @@ import jdk.internal.vm.annotation.Stable;
  *
  * <p>Differences from {@code ConcurrentHashMap} beyond these additions:
  * {@link #size}, {@link #isEmpty} and {@link #mappingCount} may count
- * expired entries not yet removed (they run due maintenance first);
+ * expired entries not yet removed (reads never remove entries);
  * {@code equals} and {@code hashCode} use the live entries only. The
  * serialized form holds the live entries with their remaining TTLs, not
  * the listeners.
@@ -1098,8 +1098,10 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /**
      * {@inheritDoc}
      *
-     * <p>Runs due expiry maintenance first; may still count expired
-     * entries that it left for later (it is budgeted).
+     * <p>May count expired entries that are not removed yet. Like every
+     * read, it runs only the lock-free part of due maintenance, so that it
+     * is safe inside a compute function; removal is left to writes, the
+     * timekeeper and {@link #expireNow()}.
      */
     public int size() {
         drainIfDue();
@@ -1112,8 +1114,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /**
      * {@inheritDoc}
      *
-     * <p>Runs due expiry maintenance first; may return false while only
-     * expired entries remain.
+     * <p>May return false while only expired entries remain (see
+     * {@link #size()}).
      */
     public boolean isEmpty() {
         drainIfDue();
@@ -1165,7 +1167,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /**
      * Read-path expiry check. An expired hit already paid for the clock
-     * read, so it also offers to run maintenance (design §9.1).
+     * read, so it also offers the lock-free part of maintenance
+     * (drainOnRead, design §9.1).
      */
     private boolean expiredOnRead(int d) {
         int nowTick = tickForRead();
@@ -1173,7 +1176,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             return false;
         ExpiryWheel<K,V> w;
         if ((w = wheel) != null)
-            maybeDrain(w, nowTick);
+            drainOnRead(w, nowTick);
         return true;
     }
 
@@ -1764,6 +1767,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     private void clearReportingEach(ListenerSupport ls) {
         int nowTick = readTick();
         long delta = 0L;
+        Throwable failure = null;
         int i = 0;
         Node<K,V>[] tab = table;
         java.util.ArrayList<WriteOp> ops = new java.util.ArrayList<>();
@@ -1800,25 +1804,35 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                         setTabAt(tab, i++, null);
                     }
                 }
-                for (WriteOp op : ops)
+                for (WriteOp op : ops) {
                     fireAfter(op);
+                    if (op.failure != null)
+                        failure = ListenerSupport.first(failure, op.failure);
+                }
             }
         }
         if (delta != 0L)
             addCount(delta, -1);
+        if (failure != null)                // every bin cleared and counted: report it
+            rethrowListenerFailure(failure);
     }
 
     /** ClearEvents.CLEARED: one entriesCleared call per listener. */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private void fireCleared(ListenerSupport ls) {
+        Throwable failure = null;
         for (ListenerSupport.Registration r : ls.everyone()) {
             try {
                 ((MapListener)r.listener).entriesCleared(this);
             } catch (RuntimeException ex) {
                 ListenerSupport.LOG.log(System.Logger.Level.WARNING,
                     "MapListener " + r.listener + " failed in entriesCleared", ex);
+            } catch (Error err) {           // the other listeners are still told
+                failure = ListenerSupport.first(failure, err);
             }
         }
+        if (failure != null)
+            rethrowListenerFailure(failure);
     }
 
     // ---------------- Listener registration (design §10)
@@ -3105,8 +3119,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * contain more mappings than can be represented as an int. The
      * value returned is an estimate; the actual count may differ if
      * there are concurrent insertions or removals.
-     * Runs due expiry maintenance first, and may still count expired
-     * entries not yet removed.
+     * May count expired entries not yet removed (see {@link #size()}).
      *
      * @return the number of mappings
      * @since 1.8
@@ -3638,6 +3651,22 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         int asyncLane;      // mode D: lane + 1 if queued, -1 if rejected, 0 if neither
         ListenerSupport.Registration[] regs;
         MapEvent<?,?> e1, e2;   // DELETED(EXPIRED) first, then the operation's own event
+        Throwable failure;      // a listener's Error, rethrown once the bookkeeping is done
+    }
+
+    /** Records a listener Error (null: none) for rethrowing at the end of the operation. */
+    static void fail(WriteOp op, Throwable t) {
+        if (t != null)
+            op.failure = ListenerSupport.first(op.failure, t);
+    }
+
+    /** Rethrows a listener Error collected by ListenerSupport (always an Error). */
+    static void rethrowListenerFailure(Throwable t) {
+        if (t instanceof Error e)
+            throw e;
+        if (t instanceof RuntimeException e)
+            throw e;
+        throw new IllegalStateException(t);
     }
 
     /**
@@ -3721,11 +3750,11 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (!buildEvents(op))
             return;
         ListenerSupport ls = op.ls;
-        if (ls.hasUnderLock) {
+        if (ls.hasUnderLock) {     // a listener Error is collected, never thrown under the lock
             if (op.e1 != null)
-                ListenerSupport.deliver(op.regs, Delivery.SYNC_UNDER_LOCK, op.e1);
+                fail(op, ListenerSupport.deliver(op.regs, Delivery.SYNC_UNDER_LOCK, op.e1));
             if (op.e2 != null)
-                ListenerSupport.deliver(op.regs, Delivery.SYNC_UNDER_LOCK, op.e2);
+                fail(op, ListenerSupport.deliver(op.regs, Delivery.SYNC_UNDER_LOCK, op.e2));
         }
         EventDispatcher d;
         if (ls.hasAsync && (d = dispatcher) != null &&
@@ -3745,7 +3774,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             afterAsync(op, a);
         }
         if (op.ls.hasAfter && buildEvents(op))
-            ListenerSupport.deliverAfterLock(op.regs, op.e1, op.e2);
+            fail(op, ListenerSupport.deliverAfterLock(op.regs, op.e1, op.e2));
     }
 
     /**
@@ -3762,9 +3791,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         for (ListenerSupport.Registration r : op.regs) {
             if (r.delivery == Delivery.ASYNC) {
                 if (op.e1 != null)
-                    ListenerSupport.reject(r, op.e1);
+                    fail(op, ListenerSupport.reject(r, op.e1));
                 if (op.e2 != null)
-                    ListenerSupport.reject(r, op.e2);
+                    fail(op, ListenerSupport.reject(r, op.e2));
             }
         }
     }
@@ -3861,16 +3890,21 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     }
 
     private void afterTimedWrite(WriteOp op, Node<K,V> written, int expiredFound) {
+        ExpiryWheel<K,V> w;
+        int backlog = 0;
+        if (op.nowTick != 0 && written != null && wheel != null)
+            backlog = file(written);            // index before listeners run: they may throw Errors
         if (op.ls != null)
             fireAfter(op);
-        ExpiryWheel<K,V> w;
         if (op.nowTick != 0 && (w = wheel) != null) {
-            if (written != null && file(written) > INTAKE_BACKLOG)
+            if (backlog > INTAKE_BACKLOG)
                 awaitIntake(w, op.nowTick);
             if (expiredFound != 0)
                 w.expired.add(expiredFound);
             maybeDrain(w, op.nowTick);
         }
+        if (op.failure != null)                 // the write is complete: report the listener's Error
+            rethrowListenerFailure(op.failure);
     }
 
     private ExpiryWheel<K,V> ensureWheel(int nowTick) {
@@ -3922,7 +3956,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         for (;;) {
             int s = w.drainStatus;
             if (s != DRAIN_PROCESSING) {
-                if (claimAndDrain(w, s, nowTick) >= 0)
+                if (claimAndDrain(w, s, nowTick, true) >= 0)
                     return;
             }
             else if (start == 0L)
@@ -3952,20 +3986,40 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (s != DRAIN_PROCESSING &&
             (lag == 0 ? (s == DRAIN_REQUIRED || nowTick > w.lastDrainedTick)
                       : (nowTick - w.lastDrainedTick >= lag)))     // timekeeper fallback
-            claimAndDrain(w, s, nowTick);
+            claimAndDrain(w, s, nowTick, true);
+    }
+
+    /**
+     * Maintenance offered by a read (an expired hit, size(), isEmpty(),
+     * mappingCount()): at most once per tick, and only its lock-free part
+     * (intake transfer, wheel walk, hand-off of due nodes, compaction).
+     * It never removes an entry, because removal locks a bin and a reader
+     * may hold a bin lock itself: the JDK contract lets compute functions
+     * read the map, and under-lock listeners do too. Two such readers
+     * removing entries in each other's bins deadlocked (design §9.1).
+     * What it hands off is removed by the next write, the timekeeper or
+     * expireNow().
+     */
+    private void drainOnRead(ExpiryWheel<K,V> w, int nowTick) {
+        int s = w.drainStatus, lag = callerDrainLag;
+        if (s != DRAIN_PROCESSING &&
+            (lag == 0 ? nowTick > w.lastDrainedTick
+                      : nowTick - w.lastDrainedTick >= lag))
+            claimAndDrain(w, s, nowTick, false);
     }
 
     /**
      * Claims the wheel (status s -> PROCESSING) and runs one budgeted
-     * drain. Returns 1 if the drain finished, 0 if it left due work, -1
-     * if another thread claimed the wheel first.
+     * drain; with expire false it removes no entry (drainOnRead).
+     * Returns 1 if the drain finished, 0 if it left due work, -1 if
+     * another thread claimed the wheel first.
      */
-    private int claimAndDrain(ExpiryWheel<K,V> w, int s, int nowTick) {
+    private int claimAndDrain(ExpiryWheel<K,V> w, int s, int nowTick, boolean expire) {
         if (!U.compareAndSetInt(w, DRAINSTATUS, s, DRAIN_PROCESSING))
             return -1;
         boolean done = false;
         try {
-            done = drain(w, nowTick, drainNodeBudget, drainTimeBudget);
+            done = drain(w, nowTick, drainNodeBudget, drainTimeBudget, expire);
         } finally {
             w.drainStatus = done ? DRAIN_IDLE : DRAIN_REQUIRED;
         }
@@ -3987,7 +4041,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (s == DRAIN_PROCESSING ||
             (s != DRAIN_REQUIRED && nowTick <= w.lastDrainedTick))
             return false;
-        return claimAndDrain(w, s, nowTick) == 0;
+        return claimAndDrain(w, s, nowTick, true) == 0;
     }
 
     /** The tick for read-side expiry checks: the cached one if a timekeeper runs. */
@@ -4017,22 +4071,27 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             EventDispatcher d;
             if (waitForQueued && ls.hasAsync && (d = dispatcher) != null)
                 d.flush(DESTROY_FLUSH_NANOS);    // queued events first, then cacheDestroyed
+            Throwable failure = null;
             for (ListenerSupport.Registration r : ls.everyone()) {
                 try {
                     ((MapListener)r.listener).cacheDestroyed(this);
                 } catch (RuntimeException ex) {
                     ListenerSupport.LOG.log(System.Logger.Level.WARNING,
                         "MapListener " + r.listener + " failed in cacheDestroyed", ex);
+                } catch (Error err) {       // the other listeners are still told
+                    failure = ListenerSupport.first(failure, err);
                 }
             }
+            if (failure != null)
+                rethrowListenerFailure(failure);
         }
     }
 
-    /** Gated maintenance for size(), isEmpty() and mappingCount(). */
+    /** Gated, lock-free maintenance for size(), isEmpty() and mappingCount() (drainOnRead). */
     private void drainIfDue() {
         ExpiryWheel<K,V> w;
         if ((w = wheel) != null)
-            maybeDrain(w, tickAt(ticker.read()));
+            drainOnRead(w, tickAt(ticker.read()));
     }
 
     /**
@@ -4100,12 +4159,13 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * tick up to nowTick: drops nodes without a deadline, re-files those
      * not yet due, and expires the rest by key. Stops when either budget
      * runs out (timeBudget <= 0: no time limit). Records the number
-     * expired in w.lastDrainExpired.
+     * expired in w.lastDrainExpired. With expire false, due nodes are
+     * only handed off (w.due) and no bin lock is taken (drainOnRead).
      *
-     * @return true if all due slots were processed
+     * @return true if all due slots were processed and nothing is left to expire
      */
     private boolean drain(ExpiryWheel<K,V> w, int nowTick,
-                          int nodeBudget, long timeBudget) {
+                          int nodeBudget, long timeBudget, boolean expire) {
         final long start = (timeBudget > 0L) ? ticker.read() : 0L;
         int expiredN = 0;
         boolean done = false;
@@ -4113,7 +4173,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         try {
             boolean walked = walkWheel(w, nowTick, nodeBudget, timeBudget, start);
             handOff(w);                       // the partly filled batch
-            expiredN = expireDue(w, timeBudget, start);
+            if (expire)
+                expiredN = expireDue(w, timeBudget, start);
             boolean compacted = compact(w, nodeBudget, timeBudget, start);
             done = walked && compacted && w.due == null;
             return done;
@@ -4371,14 +4432,17 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     @SuppressWarnings("unchecked")
     private int expireBatch(ExpiryWheel<K,V> w, DueBatch b) {
         int removed = 0;
+        var failure = new Throwable[1];     // a listener Error: rethrown after the whole batch
         try {
             for (int i = 0; i < b.n; i++)
-                if (expireKey((Node<K,V>)b.nodes[i], b.nowTick))
+                if (expireKey((Node<K,V>)b.nodes[i], b.nowTick, failure))
                     ++removed;
         } finally {
             if (removed != 0)
                 w.expired.add(removed);
         }
+        if (failure[0] != null)
+            rethrowListenerFailure(failure[0]);
         return removed;
     }
 
@@ -4414,11 +4478,13 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /**
      * Removes the live entry for r's key if it has expired at nowTick.
      * r may be a stale copy (transfer, treeify): the bin is searched by
-     * key under its lock. A live, unexpired entry is (re)indexed.
+     * key under its lock. A live, unexpired entry is (re)indexed. A
+     * listener Error is added to failure[0], never thrown: the caller
+     * finishes its batch first.
      *
      * @return true if an entry was removed
      */
-    private boolean expireKey(Node<K,V> r, int nowTick) {
+    private boolean expireKey(Node<K,V> r, int nowTick, Throwable[] failure) {
         final K key = r.key;
         final int hash = r.hash;
         for (Node<K,V>[] tab = table;;) {
@@ -4497,6 +4563,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                     addCount(-1L, -1);
                 else if (live != null)
                     file(live);
+                if (op != null && op.failure != null)
+                    failure[0] = ListenerSupport.first(failure[0], op.failure);
                 return removed;
             }
         }
@@ -4597,9 +4665,11 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         int d = p.deadline;
         if (d == 0)
             return EXPIRY_NEVER;
-        long now = ticker.read();
-        if (tickAt(now) >= d)
+        // expired as get() decides (the cached tick on a factory cache), so that
+        // getTtl never reports gone an entry that a following get still returns
+        if (tickForRead() >= d)
             return null;
+        long now = ticker.read();
         return Duration.ofNanos(Math.max(1L, tickStart(d) - now));
     }
 
@@ -4628,6 +4698,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         int hash = spread(key.hashCode());
         Node<K,V> written = null;
         boolean found = false;
+        int expiredFound = 0;
         for (Node<K,V>[] tab = table;;) {
             Node<K,V> f; int n, i, fh;
             if (tab == null || (n = tab.length) == 0 ||
@@ -4639,10 +4710,10 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 boolean validated = false;
                 synchronized (f) {
                     if (tabAt(tab, i) == f) {
-                        Node<K,V> p = null;
+                        Node<K,V> p = null, pred = null;
                         if (fh >= 0) {
                             validated = true;
-                            for (Node<K,V> e = f; e != null; e = e.next) {
+                            for (Node<K,V> e = f; e != null; pred = e, e = e.next) {
                                 K ek;
                                 if (e.hash == hash &&
                                     ((ek = e.key) == key || key.equals(ek))) {
@@ -4660,21 +4731,43 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                         else if (f instanceof ReservationNode)
                             throw new IllegalStateException("Recursive update");
                         if (p != null) {
-                            if (!expired(op, p)) {     // an expired one is left for the drain
+                            if (!expired(op, p)) {
                                 found = true;
                                 if (!op.keep) {
                                     setDeadline(p, op.deadline);
                                     written = p;
                                 }
                             }
+                            else {
+                                // Expired by this write's (real) clock: remove it now, as
+                                // every other write does. Left in place, a later read on a
+                                // factory's cached tick, which runs slightly behind, could
+                                // still see the entry this call reported as gone.
+                                expiredFound = 1;
+                                onExpired(op, p.val);
+                                if (fh >= 0) {
+                                    if (pred != null)
+                                        pred.next = p.next;
+                                    else
+                                        unlinkHead(tab, i, p.next, op);
+                                }
+                                else {
+                                    TreeBin<K,V> t = (TreeBin<K,V>)f;
+                                    if (t.removeTreeNode((TreeNode<K,V>)p))
+                                        unlinkHead(tab, i, untreeify(t.first), op);
+                                }
+                            }
                         }
+                        lockedHook(op);
                     }
                 }
                 if (validated)
                     break;
             }
         }
-        afterWrite(op, written, 0);
+        if (expiredFound != 0)
+            addCount(-1L, -1);
+        afterWrite(op, written, expiredFound);
         return found;
     }
 
@@ -4693,7 +4786,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /**
      * Removes every entry whose deadline has passed, on this thread
      * (Coherence evict(), Caffeine cleanUp()). Waits for a concurrent
-     * drain to finish first.
+     * drain to finish first, so it must not be called from a compute
+     * function or a {@link Delivery#SYNC_UNDER_LOCK} listener: the drain
+     * may be waiting for the bin lock that caller holds.
      *
      * @return the number of entries removed by this call's drain
      */
@@ -4718,7 +4813,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             return 0;                      // called from a listener inside a drain
         boolean done = false;
         try {
-            done = drain(w, tickAt(ticker.read()), budget, 0L);
+            done = drain(w, tickAt(ticker.read()), budget, 0L, true);
             return w.lastDrainExpired;
         } finally {
             w.drainStatus = done ? DRAIN_IDLE : DRAIN_REQUIRED;
@@ -4730,7 +4825,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * scheduling {@link #expireNow()}: 0 if work is due now, or
      * {@code Long.MAX_VALUE} if nothing is indexed. The answer may be
      * early (an entry far in the future can share a wheel slot with a
-     * nearer tick), never late.
+     * nearer tick), never late. Never waits: while another thread runs
+     * maintenance it returns 0.
      *
      * @throws NullPointerException if unit is null
      */
@@ -4740,8 +4836,11 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         ExpiryWheel<K,V> w;
         if ((w = wheel) == null)
             return Long.MAX_VALUE;
-        int prev = acquireDrain(w);
-        if (prev < 0)
+        // Never wait for the drain: the caller may hold a bin lock (a compute
+        // function, an under-lock listener) that the drainer is waiting for.
+        int prev = w.drainStatus;
+        if (prev == DRAIN_PROCESSING || w.drainer == Thread.currentThread() ||
+            !U.compareAndSetInt(w, DRAINSTATUS, prev, DRAIN_PROCESSING))
             return 0L;
         try {
             if (prev == DRAIN_REQUIRED || w.due != null)

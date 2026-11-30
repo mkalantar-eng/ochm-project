@@ -1,0 +1,2 @@
+  populated 100,000,000 keys in 12.2 s; live heap 8326 MB (83.2 B/entry)
+RESULT workload=populate variant=ocm:default threads=16 maxHeapGB=38.655 compressedOops=false baseMB=2.125 populateS=12.181 populateMops=8.210 populatedMB=8325.720 bytesPerEntry=83.236 size=100000000 rssPeakMB=9836.156

@@ -1,0 +1,7 @@
+  populated 50,000,000 keys in 1.8 s; live heap 3380 MB (67.6 B/entry)
+  removeChurn t=32s ops=538,621,952 size=50,000,008 liveHeap=3386 MB
+  removeChurn t=63s ops=1,090,423,808 size=50,000,009 liveHeap=3382 MB
+  removeChurn t=95s ops=1,646,867,456 size=50,000,005 liveHeap=3383 MB
+  removeChurn t=126s ops=2,188,071,936 size=50,000,013 liveHeap=3379 MB
+  removeChurn t=158s ops=2,740,152,320 size=50,000,008 liveHeap=3380 MB
+RESULT workload=removeChurn variant=caffeine:none threads=16 maxHeapGB=38.655 compressedOops=false baseMB=2.125 populateS=1.804 populateMops=27.723 populatedMB=3379.866 bytesPerEntry=67.555 size=50000000 pauses=310 pauseTotalMs=60001 pauseP50Ms=195 pauseP99Ms=231 pauseMaxMs=261 Mops=17.433 size=50000000 liveHeapSamplesMB=[3383.59808,3379.745416,3380.977704,3377.180296,3377.822232] endMB=3378.782 endBytesPerEntry=67.533 maxSampleBytesPerEntry=67.672 rssPeakMB=38054.844

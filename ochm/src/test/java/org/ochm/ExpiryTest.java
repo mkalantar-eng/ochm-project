@@ -18,8 +18,10 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 class ExpiryTest {
 
@@ -214,15 +216,99 @@ class ExpiryTest {
     // ---- maintenance
 
     @Test
-    void sizeDrainsDueEntries() {
+    void sizeHandsDueEntriesOffAndTheNextWriteRemovesThem() {
         var m = map(Duration.ofSeconds(1));
         for (var i = 0; i < 1000; i++)
             m.put("k" + i, "v");
         assertEquals(1000, m.size());
         ticker.advance(Duration.ofSeconds(2));
-        assertEquals(0, m.size());            // gated drain, 1000 nodes < budget
-        assertTrue(m.isEmpty());
+        // size() is a read: lock-free maintenance only (it may run inside a
+        // compute function), so the due entries are handed off, not removed
+        assertEquals(1000, m.size());
+        assertEquals(0, m.expiryStats().expiredCount());
+        m.put("other", "v");                  // a write removes what was handed off
+        assertEquals(1, m.size());
         assertEquals(1000, m.expiryStats().expiredCount());
+    }
+
+    /** Keys whose hash is chosen, to put them in known bins. */
+    record BinKey(String s, int h) {
+        @Override public int hashCode() { return h; }
+    }
+
+    @Test
+    @Timeout(30)
+    void readsInsideComputeFunctionsNeverDeadlock() throws Exception {
+        // Two compute functions, on two bins, each read the map (allowed by the
+        // ConcurrentHashMap contract) and hit an expired entry. Reads used to run
+        // full maintenance, which removes entries in other bins under their locks:
+        // each thread then waited for the bin the other one held.
+        var m = new ObservableConcurrentHashMap<BinKey,Integer>(1024, Duration.ofSeconds(1), ticker);
+        for (var i = 0; i < 400; i++)
+            m.put(new BinKey("e" + i, 1 + (i & 1)), i);   // due soon, in bins 1 and 2
+        m.put(new BinKey("r1", 3), 0);
+        m.put(new BinKey("r2", 4), 0);
+        ticker.advance(Duration.ofSeconds(3));
+        var held = new CountDownLatch(2);
+        var go = new CountDownLatch(1);
+        var threads = new ArrayList<Thread>();
+        for (var j = 1; j <= 2; j++) {
+            var bin = j;
+            threads.add(Thread.ofPlatform().start(() -> m.compute(new BinKey("x" + bin, bin), (k, v) -> {
+                held.countDown();
+                try {
+                    go.await();
+                    if (bin == 2)
+                        Thread.sleep(100);              // thread 1 starts the maintenance
+                } catch (InterruptedException e) {
+                    throw new RuntimeException(e);
+                }
+                assertNull(m.get(new BinKey("r" + bin, 2 + bin)));   // an expired hit
+                return 1;
+            })));
+        }
+        held.await();
+        go.countDown();
+        for (var t : threads) {
+            t.join(10_000);
+            assertFalse(t.isAlive(), t + " deadlocked");
+        }
+        m.expireNow();
+        assertEquals(402, m.expiryStats().expiredCount());
+    }
+
+    @Test
+    @Timeout(30)
+    void nextExpiryDelayInsideAComputeFunctionDoesNotWaitForTheDrainer() throws Exception {
+        // The drainer (here expireNow; in a factory, the timekeeper) waits for the
+        // bin lock a compute function holds; nextExpiryDelay inside that function
+        // used to wait for the drainer.
+        var m = new ObservableConcurrentHashMap<BinKey,Integer>(16, Duration.ofSeconds(1), ticker);
+        m.put(new BinKey("y", 42), 1);
+        ticker.advance(Duration.ofSeconds(3));
+        var inCompute = new CountDownLatch(1);
+        var go = new CountDownLatch(1);
+        var delay = new AtomicLong(-1);
+        var computing = Thread.ofPlatform().start(() -> m.compute(new BinKey("x", 42), (k, v) -> {
+            inCompute.countDown();
+            try {
+                go.await();
+            } catch (InterruptedException e) {
+                throw new RuntimeException(e);
+            }
+            delay.set(m.nextExpiryDelay(TimeUnit.MILLISECONDS));
+            return 1;
+        }));
+        inCompute.await();
+        var drainer = Thread.ofPlatform().start(m::expireNow);
+        while (drainer.getState() != Thread.State.BLOCKED)    // waits for the compute's bin
+            Thread.sleep(1);
+        go.countDown();
+        computing.join(10_000);
+        assertFalse(computing.isAlive(), "nextExpiryDelay waited for the drainer");
+        assertEquals(0, delay.get(), "a drain is running: something may be due now");
+        drainer.join(10_000);
+        assertEquals(1, m.expiryStats().expiredCount());
     }
 
     @Test
@@ -290,7 +376,7 @@ class ExpiryTest {
         }
         assertEquals("v", m.get("k"));
         ticker.advance(Duration.ofMinutes(2));
-        assertNull(m.get("k"));                   // an expired hit also drains (design §9.1)
+        assertNull(m.get("k"));                   // an expired hit hands it off (design §9.1)
         m.expireNow();
         assertEquals(1, m.expiryStats().expiredCount());
         assertEquals(0, m.mappingCountNoDrain());

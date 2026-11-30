@@ -232,10 +232,18 @@ public final class CacheFactory implements AutoCloseable {
         if (d != null)
             d.flush(ObservableConcurrentHashMap.DESTROY_FLUSH_NANOS);   // once, for every cache
         List<CacheImpl<?,?>> all = new ArrayList<>(caches.values());
-        for (var c : all)
-            destroy(c, false, false);
+        Throwable failure = null;
+        for (var c : all) {
+            try {
+                destroy(c, false, false);
+            } catch (Error err) {           // a listener's Error: still destroy the rest
+                failure = ListenerSupport.first(failure, err);
+            }
+        }
         if (d != null)
             d.shutdown(5_000_000_000L);
+        if (failure != null)
+            ObservableConcurrentHashMap.rethrowListenerFailure(failure);
     }
 
     /**
@@ -335,8 +343,9 @@ public final class CacheFactory implements AutoCloseable {
             for (var m : timed) {   // round robin: one budget each
                 try {
                     more |= m.timekeeperDrain();
-                } catch (RuntimeException ex) {
+                } catch (RuntimeException | Error ex) {   // e.g. a listener's Error: other caches go on
                     LOG.log(System.Logger.Level.WARNING, "timekeeper drain failed", ex);
+                    more = true;                          // that drain stopped early: come back
                 }
             }
             lastCleanupTick = t;

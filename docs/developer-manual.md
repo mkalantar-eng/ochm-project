@@ -203,9 +203,9 @@ Until the entry is removed, `size()`, `isEmpty()` and `mappingCount()` may still
 
 | Method | Use |
 |---|---|
-| `expireNow()` | removes everything due now, on the calling thread; returns the number removed |
+| `expireNow()` | removes everything due now, on the calling thread; returns the number removed. Never call it from a compute function or a `SYNC_UNDER_LOCK` listener (§8.34) |
 | `expireNow(budget)` | the same, visiting at most `budget` index nodes |
-| `nextExpiryDelay(unit)` | how long until something may be due (0 = now, `Long.MAX_VALUE` = nothing indexed); may be early, never late |
+| `nextExpiryDelay(unit)` | how long until something may be due (0 = now, `Long.MAX_VALUE` = nothing indexed); may be early, never late; never waits (returns 0 while maintenance runs) |
 | `expiryStats()` | `expiredCount`, `drainRuns`, `drainBudgetExhausted` |
 
 An idle standalone map removes nothing by itself. If you need timely expiry events from it, schedule
@@ -313,7 +313,7 @@ the gap later, for example by marking the key and re-reading it (§6.6).
 |---|---|---|---|
 | a caller's write | that caller, holding the bin lock | that caller, after the lock | an event thread |
 | an expiry removed by a write to the key | that writer, holding the lock | that writer | an event thread |
-| an expiry removed by maintenance on a **standalone** map | whichever thread ran it: a writer, a reader that hit an expired entry, a caller of `size()` or `expireNow()` | same | — |
+| an expiry removed by maintenance on a **standalone** map | whichever thread ran it: a writer (after its own bin lock is released), or a caller of `expireNow()`. Reads and `size()` never remove entries | same | — |
 | an expiry removed by a factory cache's **timekeeper** | the timekeeper thread | the timekeeper thread | an event thread |
 | an expiry removed in a shared batch (heavy expiry load) | the writer that took the batch, even if it wrote another key | same | an event thread |
 | `clear()` with `PER_ENTRY` | the clearing thread | the clearing thread | an event thread |
@@ -677,6 +677,13 @@ they received.
   automatic.
 - **`-XX:+UseCompactObjectHeaders`** (JDK 25) shrinks OCHM's node from 40 to 32 bytes. Measure it for
   your workload.
+- **Heaps above 32 GB** turn compressed oops off, and every reference becomes 8 bytes. OCHM's node
+  then costs 16 B more than the JDK's (56 against 40), not 8. Measured at 36 GB: 83 B per entry
+  against 67 B for the JDK map, and 123 B for Caffeine with expiry. Stay at or below 32 GB where you
+  can (`docs/bench-results/2026-11-30-large-heap-g1/`).
+- **Remove-heavy caches with long TTLs** keep removed entries reachable from the expiry index until
+  compaction sweeps them. That is up to about the live set again (measured: the live heap
+  oscillates between 1× and 1.8×). Size the heap for it, or use shorter TTLs.
 
 ### 7.7 Maintenance tuning
 
@@ -718,12 +725,13 @@ compute family has no TTL parameter, so compute, then `setTtl` if needed.
 still expires when its TTL runs out. For an idle timeout, call `setTtl` on access (§6.2).
 
 **8.4 `size()` counts expired entries.**
-- `size()`, `isEmpty()` and `mappingCount()` run due maintenance first, but they can still count
-  expired entries not yet removed:
-  - maintenance is bounded (1024 entries per run);
-  - on factory caches, it is left to the timekeeper.
-- So for a while after a deadline, and longer under heavy expiry, `isEmpty()` can be false while
-  every `get` returns `null`.
+- `size()`, `isEmpty()` and `mappingCount()` count expired entries that are not removed yet. They
+  are reads, and reads never remove entries (that is what keeps them safe inside a compute
+  function). Removal is done by:
+  - on factory caches, the timekeeper, within about a tick;
+  - on standalone maps, the next write, or `expireNow()`.
+- So after a deadline, `isEmpty()` can be false while every `get` returns `null`: briefly on a
+  factory cache, and on a standalone map until the next write.
 - Don't base logic on them. Iterate (iteration skips expired entries), or test the keys you care
   about.
 
@@ -766,7 +774,7 @@ wrong. Use `SYNC_UNDER_LOCK` or `ASYNC`: both keep strict per-key order.
   can be:
   - the timekeeper;
   - a request thread doing an unrelated `put` that took a batch of expiry work;
-  - a thread calling `size()`.
+  - a thread calling `expireNow()`.
 - A slow synchronous expiry listener therefore slows unrelated writers, and on a factory cache it
   delays cleanup of **every** cache of the factory.
 - **Use `ASYNC` for anything slow.**
@@ -775,14 +783,16 @@ wrong. Use `SYNC_UNDER_LOCK` or `ASYNC`: both keep strict per-key order.
 - They run while a bin lock is held. Calling the same map can deadlock or corrupt the operation in
   progress.
 - Blocking stalls every write to that bin.
-- Writing to another map is fine if it is quick, as in §6.5.
+- Writing to another map is fine if it is quick, as in §6.5. Reading this map is safe: reads never
+  block. But never call `expireNow()` from such a listener, or from a compute function (§8.34).
 
 **8.15 Events carry references, not copies.** `getOldValue()` and `getNewValue()` are the stored
 objects. If values are mutated in place, an `ASYNC` listener may see a later state than the one
 the event describes. Keep values immutable.
 
-**8.16 Listener exceptions are swallowed.** A listener that throws is logged (`System.Logger`),
-and the write still succeeds. Listeners cannot veto changes.
+**8.16 Listener exceptions are swallowed.** A listener's `RuntimeException` is logged
+(`System.Logger`), and the write still succeeds. Listeners cannot veto changes. For `Error`s, see
+§8.35.
 
 **8.17 Registration races.**
 - A write already in progress when a listener registers may not be reported.
@@ -873,6 +883,41 @@ untimed, unobserved data is fastest in its own map.
 **8.33 Missing JVM flags.** An `IllegalAccessError` that mentions `jdk.internal.access` or
 `jdk.internal.misc` means the `--add-exports` flags are missing in that JVM (§1.2). Check test
 runners and IDE run configurations as well.
+
+### Threads, locks and lifecycle
+
+**8.34 `expireNow()` while holding a bin lock.** `expireNow()` waits for a running drain, and that
+drain may be waiting for the bin lock the caller holds, so the two deadlock. Never call it from a
+`compute`/`computeIfAbsent`/`computeIfPresent`/`merge` function or from a `SYNC_UNDER_LOCK`
+listener. Everything else in the API is safe there: reads, `size()` and `nextExpiryDelay()` never
+wait and never take a bin lock (architecture §9.1).
+
+**8.35 A listener's `Error` reaches the writer, after the write.**
+- An `Error` thrown by a listener (`AssertionError`, `StackOverflowError`, ...) is not swallowed like
+  a `RuntimeException`, but it is held back:
+  - every other listener still gets the event;
+  - the map completes the operation: the entry is indexed for expiry and counted, and every entry
+    of a `clear()` or an expiry batch is removed.
+- Then the `Error` is rethrown to the thread that made the change, so a `put` can throw an
+  `AssertionError` from a listener even though the entry was stored. On the timekeeper and event
+  threads it is logged.
+- Expiry events with synchronous delivery run on whichever thread removes the entry (§4.6). So an
+  `Error` from an expiry listener can surface from an unrelated write, or from `expireNow()`.
+- Before 2026-11-30 the `Error` escaped at once and left entries that were never removed, with wrong
+  counts. Fixed.
+
+**8.36 Class-loader retention on long-lived threads.**
+- Delivering a `SYNC_AFTER_LOCK` event leaves a small per-thread object (a `ThreadLocal` value) on
+  the writing thread.
+- In an application server, a pooled worker thread that delivered such an event therefore keeps the
+  class loader of the deployment that loaded OCHM after it is undeployed.
+- Put OCHM on the server's class path rather than in each deployment, or don't use `SYNC_AFTER_LOCK`
+  listeners from container threads. (Found in the 2026-11-30 review; not yet fixed.)
+
+**8.37 Factories that are never closed are never collected.** The timekeeper thread, and the event
+threads once started, reference their factory, and the factory references all its caches. A
+dropped factory that was not closed stays in memory with all its data, and its threads keep
+running. Always `close()` factories (§7.1).
 
 ---
 

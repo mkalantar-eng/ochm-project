@@ -273,6 +273,32 @@ class FactoryTest {
     }
 
     @Test
+    void anEntryReportedGoneStaysGoneForReadsOnTheCachedTick() {
+        // Reads use the timekeeper's cached tick, which runs slightly behind the real
+        // clock; writes decide with the real clock. setTtl and getTtl used to report an
+        // expired entry as gone but leave it, and a following get still returned it.
+        var f = factory(FactoryConfig.TimekeeperMode.MANUAL, true);
+        Cache<String,Integer> c = f.getCache("c");
+        var expired = new java.util.concurrent.atomic.AtomicInteger();
+        c.addMapListener(new MapListener<>() {
+            public void entryDeleted(MapEvent<String,Integer> e) { if (e.isExpired()) expired.incrementAndGet(); }
+        });
+        c.put("a", 1, Duration.ofSeconds(1));               // deadline: tick 5, starts at 4 ticks
+        c.put("b", 2, Duration.ofSeconds(1));
+        ticker.advance(4 * TICK - 5_000_000);               // the timekeeper runs just before it
+        f.runTimekeeper();
+        ticker.advance(10_000_000);                         // real time crosses it; cached tick not yet
+        assertFalse(c.setTtl("a", Duration.ofMinutes(5)), "a has expired by the real clock");
+        assertNull(c.get("a"), "setTtl reported a gone: get must agree");
+        assertEquals(1, expired.get(), "setTtl removes the expired entry and reports it once");
+        var ttl = c.getTtl("b");
+        assertEquals(ttl != null, c.get("b") != null, "getTtl and get must agree");
+        f.runTimekeeper();                                  // the cached tick catches up
+        assertNull(c.getTtl("b"));
+        assertNull(c.get("b"));
+    }
+
+    @Test
     void timekeeperDoesNotTakeOnADestroyedCache() {
         // A stale reference to a destroyed cache still works as a detached map. Its
         // first TTL write creates its expiry index, which must not put it back on the

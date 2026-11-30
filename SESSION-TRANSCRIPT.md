@@ -1228,9 +1228,70 @@ The README and `architecture.md` link the manual.
 
 ---
 
+## 49. Critical review on a 16-CPU VM; two fatal bugs fixed; large-heap comparison with G1
+
+*"as principle software engineer and from crtical code review point i want you to first to read the OCHM code and try to find hidden memeory leaks and bugs, then i want you to run stress tests with large heaps (larger than 32GB) with G1 garbage collector, you should comapre OCHM with Caffiene and original CHM. use http proxy at 192.168.113.79:17000 to access the internet"* (sent again after a disconnection: *"continue test to fix this fatal error"*)
+
+New VM: 16 vCPUs (Xeon E7-8890 v3), 48 GB. Maven downloads went through the proxy, set in a scratch settings file passed with `-s` (`~/.m2` configuration unchanged). Every finding below was reproduced by a scratch program before it was reported.
+
+**Fixed:**
+1. **Deadlock: reads inside compute functions.**
+   - Reads (expired hits, `size()`, `isEmpty()`, `mappingCount()`) ran full maintenance, which locks other bins to remove entries.
+   - Two compute functions on two bins, each reading an expired entry, deadlocked (3 out of 3).
+   - `nextExpiryDelay()` waited for a running drain. Called inside a compute function while the drainer waited for that bin, it deadlocked. On a factory cache the drainer is the timekeeper, so every cache of the factory stopped expiring (0 of 1000 entries expired in the reproduction).
+   - **Fix:** reads now do only the lock-free part of maintenance (transfer, walk, hand-off, compaction; `drainOnRead`), at most once per tick; `nextExpiryDelay()` returns 0 instead of waiting. The next write, the timekeeper or `expireNow()` removes what reads handed off. `expireNow()` must not be called while holding a bin lock (documented).
+2. **Entries reappeared after being reported gone (factory caches).**
+   - Reads use the cached tick, which runs behind the real clock. `setTtl` found an entry expired by the real clock, returned false and left it in place. `getTtl` decided with the real clock. In both cases the next `get` still returned the value.
+   - The stress test's model check found it on 16 CPUs, about 1 run in 4; the original code had it too.
+   - **Fix:** `setTtl` removes an expired entry under the bin lock it holds (DELETED(EXPIRED), counted), as every other write does; `getTtl` uses the read clock. After the fix: 0 model errors in 8 runs.
+
+**Tests:**
+- New `readsInsideComputeFunctionsNeverDeadlock` and `nextExpiryDelayInsideAComputeFunctionDoesNotWaitForTheDrainer` (both fail on the old code), and `anEntryReportedGoneStaysGoneForReadsOnTheCachedTick` (fails without fix 2).
+- `sizeDrainsDueEntries` became `sizeHandsDueEntriesOffAndTheNextWriteRemovesThem` (new behaviour).
+- `StressTest` now sizes its event threads to its writers (`EVENT_THREADS = max(4, THREADS / 2)`). With 16 writers against the default 4 event threads it got millions of (by design) rejected events, on the old code as well.
+- 92 unit, 19 sample and 4 stress tests passed at that point; the stress tests pass 3 out of 3 on 16 CPUs (95 unit tests after the listener-`Error` fix below).
+
+**Found (documented as pitfalls in the manual; the first was then fixed):**
+- **A listener `Error`** (not a `RuntimeException`) skipped the write's bookkeeping. The entry was then never indexed, never removed and never reported as expired, and with `SYNC_UNDER_LOCK` `size()` stopped counting it. Fixed afterwards, see below.
+- **Class-loader retention:** the `SYNC_AFTER_LOCK` per-thread state (a `ThreadLocal` value) pins the OCHM class loader in long-lived threads. Checked with a plain listener class: the loader is collected when the thread ends, and pinned while it lives.
+- **Unclosed factories are never collected:** their timekeeper thread references them.
+- **Removed TTL entries stay reachable from the expiry index** until compaction, up to about the live set again (measured below).
+- **A stale reference to a closed factory's cache** reads with a frozen cached tick (low; pitfall 8.24).
+
+**Listener `Error`s fixed** (*"fix the listener Error bug, update relevant docs, then commit and push"*):
+- **Delivery:** `ListenerSupport` catches an `Error` at the delivery boundary and returns it; the other listeners still get the event, and nested mode-B deliveries still run.
+- **Bookkeeping first:** the map records the `Error` in the `WriteOp` and finishes the operation (`afterTimedWrite` now files the written node before calling listeners). Only then does it rethrow.
+- **Batches and clears:** `expireBatch` finishes its batch before rethrowing, and `clear()` with per-entry events finishes every bin.
+- **Factory threads:** `entriesCleared`/`cacheDestroyed` tell every listener first; `CacheFactory.close()` still destroys every cache; the timekeeper logs and goes on with the other caches; event threads log.
+- **Tests:** three new `EventTest` tests (a write, an expiry batch, `clear()`). All fail without the fix: the other listener missed the insert, 50 entries were dropped from the index, and `clear()` left 100 entries.
+- **Docs:** the `MapListener` javadoc, architecture §10.1, §16 and §17, and manual pitfalls 8.16 and 8.35.
+
+**Large-heap comparison** (`ochm-tests-jmh/large-heap.sh`, new `LargeHeapRunner`; 36 GB heap, G1 defaults, compressed oops off; results in `docs/bench-results/2026-11-30-large-heap-g1/`):
+- **Memory, 100 M entries, `Integer` key as value:** jdk 67 B, OCHM 83 B (+16 B without compressed oops), Caffeine 67 B untimed and 123 B with expiry.
+- **Throughput (M ops/s, 16 threads):**
+  - populate: jdk 38.6, ocm 30.7, Caffeine 24.8; with TTL: ocm 8.2, ocmCache 9.0, Caffeine 6.1;
+  - mixed: jdk 21.5, ocm 23.6, Caffeine 19.1; with TTL: 17.0 / 20.4 / 12.1.
+- **TTL write-heavy load is capped by the single drainer:** about 8–9 M timed inserts/s.
+- **Churn at 3 M/s, TTL 30 s (90 M live):** OCHM kept 1.006–1.023× the ideal. Caffeine reached only 2.45 M/s, with peaks of 1.48× and peak RSS 34 GB against 17 GB. Only the factory cache emptied itself when idle.
+- **removeChurn (50 M live, 1 h TTL):**
+  - OCHM's live heap oscillates between 4.3 and 7.6 GB (up to 153 B per live entry); Caffeine stays flat at 6.2 GB.
+  - `ocm:none` had 12 full GCs (about 1.1 s): G1 was overwhelmed by promotion churn of 56-byte nodes. Its live heap was flat, so it is not a leak.
+- `large-heap.sh` fix: the run length is `RUN_SECONDS`, not bash's own `$SECONDS`.
+
+**Docs:**
+- architecture §6.1, §9.1, §9.6, §9.7, §11.3, §16 and §17;
+- manual §3.5, §4.6, §7.6, and pitfalls 8.4, 8.13, 8.14 and new 8.34–8.37;
+- the javadoc of `size`/`isEmpty`/`mappingCount`/`expireNow`/`nextExpiryDelay`;
+- the README.
+
+Committed on request (*"fix the listener Error bug, update relevant docs, then commit and push"*), with this transcript. The push from this VM failed: the remote is HTTPS and git has no GitHub credentials here.
+
+---
+
+
 ## Appendix: open items at the end of the session
 
-- Everything through §48 is committed. §47–48 are not pushed yet: `origin/master` is at 8fedeb8 (§46). The rewritten history (without the session log) was force-pushed by the user before that.
+- Everything through §49 is committed; §49 is not pushed yet (no GitHub credentials on the 16-CPU VM). The rewritten history (without the session log) was force-pushed by the user before that.
 - Decision pending from the user: `TimedNode` (c).
 - Through §42:
   - steps 1–2 (§37);

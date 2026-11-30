@@ -12,8 +12,11 @@ import java.util.EventListener;
  * {@link #entryDeleted} with {@link MapEvent#isExpired()} true, when the
  * entry is physically removed (design §9.7), exactly once per entry.
  *
- * <p>Exceptions thrown by a listener are logged and never break the map
- * operation.
+ * <p>A {@code RuntimeException} thrown by a listener is logged and never
+ * breaks the map operation. An {@code Error} is held back until the
+ * operation is complete (every other listener notified, the entry indexed
+ * and counted), then rethrown to the thread that made the change; on the
+ * timekeeper and event threads it is logged.
  */
 public interface MapListener<K,V> extends EventListener {
 

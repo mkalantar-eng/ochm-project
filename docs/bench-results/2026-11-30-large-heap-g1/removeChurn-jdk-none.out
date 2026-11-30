@@ -1,0 +1,7 @@
+  populated 50,000,000 keys in 1.4 s; live heap 3383 MB (67.6 B/entry)
+  removeChurn t=31s ops=785,731,584 size=50,000,003 liveHeap=3384 MB
+  removeChurn t=63s ops=1,570,953,216 size=50,000,011 liveHeap=3376 MB
+  removeChurn t=95s ops=2,361,088,000 size=50,000,003 liveHeap=3376 MB
+  removeChurn t=126s ops=3,142,692,864 size=50,000,008 liveHeap=3382 MB
+  removeChurn t=158s ops=3,933,675,520 size=50,000,007 liveHeap=3385 MB
+RESULT workload=removeChurn variant=jdk:none threads=16 maxHeapGB=38.655 compressedOops=false baseMB=2.125 populateS=1.388 populateMops=36.014 populatedMB=3382.618 bytesPerEntry=67.610 size=50000000 pauses=225 pauseTotalMs=50964 pauseP50Ms=233 pauseP99Ms=293 pauseMaxMs=304 Mops=25.140 size=50000000 liveHeapSamplesMB=[3382.027104,3374.373136,3373.900616,3380.298976,3382.74004] endMB=3378.354 endBytesPerEntry=67.525 maxSampleBytesPerEntry=67.655 rssPeakMB=37692.180

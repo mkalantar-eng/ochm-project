@@ -1,0 +1,2 @@
+  populated 100,000,000 keys in 4.0 s; live heap 6713 MB (67.1 B/entry)
+RESULT workload=populate variant=caffeine:none threads=16 maxHeapGB=38.655 compressedOops=false baseMB=2.127 populateS=4.029 populateMops=24.821 populatedMB=6712.801 bytesPerEntry=67.107 size=100000000 rssPeakMB=11020.028

@@ -383,4 +383,73 @@ class EventTest {
         for (var e : actual.entrySet())
             assertTrue(Objects.equals(m.getTtl(e.getKey()), NEVER));
     }
+
+    // ---- listener Errors (not RuntimeExceptions) must not corrupt the map
+
+    /** Throws an AssertionError on its first event of the given kind, counts the rest. */
+    static final class FailingOnce implements MapListener<String,Integer> {
+        final int failOn;
+        boolean failed;
+        final AtomicInteger seen = new AtomicInteger(), expired = new AtomicInteger();
+        FailingOnce(int failOn) { this.failOn = failOn; }
+        void maybeFail(MapEvent<String,Integer> e) {
+            seen.incrementAndGet();
+            if (e.isExpired()) expired.incrementAndGet();
+            if (e.getId() == failOn && !failed) {
+                failed = true;
+                throw new AssertionError("listener bug");
+            }
+        }
+        @Override public void entryInserted(MapEvent<String,Integer> e) { maybeFail(e); }
+        @Override public void entryDeleted(MapEvent<String,Integer> e) { maybeFail(e); }
+    }
+
+    @Test
+    void aListenerErrorOnAWriteStillIndexesCountsAndNotifiesTheOthers() {
+        for (var mode : new Delivery[] {Delivery.SYNC_AFTER_LOCK, Delivery.SYNC_UNDER_LOCK}) {
+            var m = new ObservableConcurrentHashMap<String,Integer>(16, Duration.ofSeconds(1), ticker);
+            var failing = new FailingOnce(ENTRY_INSERTED);
+            var other = new FailingOnce(-1);
+            m.addMapListener(failing, false, mode);
+            m.addMapListener(other, false, mode);
+            var err = assertThrows(AssertionError.class, () -> m.put("k", 1), mode.toString());
+            assertEquals("listener bug", err.getMessage());
+            assertEquals(1, other.seen.get(), mode + ": the other listener still got the insert");
+            assertEquals(1, m.size(), mode + ": the entry was counted");
+            assertEquals(1, m.get("k"), mode.toString());
+            ticker.advance(Duration.ofSeconds(3));
+            assertEquals(1, m.expireNow(), mode + ": the entry was indexed, so it expires");
+            assertEquals(0, m.size(), mode.toString());
+            assertEquals(1, other.expired.get(), mode + ": its expiry was reported");
+        }
+    }
+
+    @Test
+    void aListenerErrorDuringExpiryStillRemovesTheWholeBatch() {
+        var m = new ObservableConcurrentHashMap<String,Integer>(16, Duration.ofSeconds(1), ticker);
+        var failing = new FailingOnce(ENTRY_DELETED);
+        m.addMapListener(failing, false, Delivery.SYNC_AFTER_LOCK);
+        for (var i = 0; i < 50; i++)
+            m.put("k" + i, i);
+        ticker.advance(Duration.ofSeconds(3));
+        assertThrows(AssertionError.class, m::expireNow);      // reported after the batch
+        m.expireNow();                                          // whatever the first call left
+        assertEquals(0, m.size(), "no expired entry was dropped from the index");
+        assertEquals(50, m.expiryStats().expiredCount());
+        assertEquals(50, failing.expired.get(), "each expiry reported once");
+    }
+
+    @Test
+    void aListenerErrorDuringClearStillClearsEverything() {
+        var m = map();
+        m.setClearEvents(ClearEvents.PER_ENTRY);
+        var failing = new FailingOnce(ENTRY_DELETED);
+        m.addMapListener(failing, false, Delivery.SYNC_AFTER_LOCK);
+        for (var i = 0; i < 100; i++)
+            m.put("k" + i, i);
+        assertThrows(AssertionError.class, m::clear);
+        assertEquals(0, m.size());
+        assertTrue(m.isEmpty());
+        assertEquals(200, failing.seen.get(), "100 inserts, then 100 deletes: all delivered");
+    }
 }

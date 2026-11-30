@@ -1,0 +1,19 @@
+  populated 100,000,000 keys in 3.5 s; live heap 6713 MB (67.1 B/entry)
+  mixed t=10s 21.5 Mops/s size=96,125,436 heapUsed=7228 MB
+  mixed t=20s 18.3 Mops/s size=93,432,103 heapUsed=7773 MB
+  mixed t=30s 18.1 Mops/s size=91,210,186 heapUsed=8334 MB
+  mixed t=40s 17.8 Mops/s size=89,377,129 heapUsed=8802 MB
+  mixed t=50s 18.0 Mops/s size=87,832,885 heapUsed=9287 MB
+  mixed t=60s 18.0 Mops/s size=86,545,828 heapUsed=8433 MB
+  mixed t=70s 18.1 Mops/s size=85,467,556 heapUsed=8802 MB
+  mixed t=80s 20.8 Mops/s size=84,441,363 heapUsed=9694 MB
+  mixed t=90s 18.6 Mops/s size=83,687,592 heapUsed=10094 MB
+  mixed t=100s 17.8 Mops/s size=83,087,787 heapUsed=10337 MB
+  mixed t=110s 18.1 Mops/s size=82,575,676 heapUsed=10604 MB
+  mixed t=120s 17.7 Mops/s size=82,156,631 heapUsed=10714 MB
+  mixed t=131s 18.0 Mops/s size=81,800,243 heapUsed=10804 MB
+  mixed t=141s 18.5 Mops/s size=81,499,923 heapUsed=12419 MB
+  mixed t=151s 17.6 Mops/s size=81,260,250 heapUsed=12409 MB
+  mixed t=161s 21.8 Mops/s size=81,011,236 heapUsed=13325 MB
+  mixed t=171s 22.5 Mops/s size=80,803,673 heapUsed=12683 MB
+RESULT workload=mixed variant=caffeine:none threads=16 maxHeapGB=38.655 compressedOops=false baseMB=2.125 populateS=3.477 populateMops=28.757 populatedMB=6713.209 bytesPerEntry=67.111 size=100000000 pauses=56 pauseTotalMs=21208 pauseP50Ms=391 pauseP99Ms=437 pauseMaxMs=437 Mops=19.063 size=80645655 endMB=6652.594 endBytesPerEntry=82.465 rssPeakMB=24262.364

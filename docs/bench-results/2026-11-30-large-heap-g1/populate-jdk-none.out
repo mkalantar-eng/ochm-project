@@ -1,0 +1,2 @@
+  populated 100,000,000 keys in 2.6 s; live heap 6719 MB (67.2 B/entry)
+RESULT workload=populate variant=jdk:none threads=16 maxHeapGB=38.655 compressedOops=false baseMB=2.125 populateS=2.594 populateMops=38.554 populatedMB=6718.716 bytesPerEntry=67.166 size=100000000 rssPeakMB=7273.516

@@ -455,7 +455,8 @@ return (d == 0 || !expiredOnRead(d)) ? v : null;
   factory's cached tick if the factory has a timekeeper (one volatile read, §11.3), and
   `ticker.read()` otherwise.
 - **Who offers to run maintenance.** An **expired hit** has already paid for the clock read, so it
-  also offers to run maintenance (`maybeDrain`, §9.1). A live hit or a miss never does.
+  also offers the lock-free part of maintenance (`drainOnRead`, §9.1). It never removes an entry,
+  because the reader may hold a bin lock. A live hit or a miss never does either.
 
 ### 6.2 Traversals
 
@@ -720,22 +721,27 @@ Maintenance must not keep any caller waiting for long, and must keep up with any
 ### 9.1 The gated single drainer
 
 ```
-maybeDrain(nowTick):                    called by timed writes, expired read hits and size()
+maybeDrain(nowTick):                    called by timed writes, after their bin lock is released
     if due batches are waiting: expire one batch                (shared expiry, §9.3)
     s = drainStatus                                             IDLE | REQUIRED | PROCESSING
     if s != PROCESSING and (s == REQUIRED or nowTick > lastDrainedTick):
         if CAS(drainStatus, s, PROCESSING):                     at most one drainer; others skip
             done = drain(nowTick, budgets)
             drainStatus = done ? IDLE : REQUIRED                hands the wheel to the next drainer
+
+drainOnRead(nowTick):                   called by expired read hits and size()/isEmpty()/mappingCount()
+    if s != PROCESSING and nowTick > lastDrainedTick and CAS(...):
+        drain without removing anything: transfer, walk, hand off due nodes, compact
 ```
 
 | Caller | Does it run maintenance? |
 |---|---|
-| a write in a map with TTLs or an index | yes: it has already read the clock |
+| a write in a map with TTLs or an index | yes, in full: it has already read the clock, and holds no bin lock by then |
 | a `get` hit on a **live** entry, or a miss | **never**: the hottest paths stay untouched |
-| a `get` hit on an **expired** entry | yes: it has already read the clock |
-| `size()`, `isEmpty()`, `mappingCount()` | yes, through the same gate |
+| a `get` hit on an **expired** entry | only the lock-free part, at most once per tick |
+| `size()`, `isEmpty()`, `mappingCount()` | only the lock-free part, at most once per tick |
 | a writer of a factory cache | only when the timekeeper is at least 2 ticks behind (the fallback, §11.3) |
+| `nextExpiryDelay()` | never waits for it: while a drain runs, it returns 0 ("may be due now") |
 
 **Why**
 - **At most once per tick in steady state.** The `lastDrainedTick` gate costs one volatile read per
@@ -744,7 +750,19 @@ maybeDrain(nowTick):                    called by timed writes, expired read hit
 - **An interrupted drain resumes on the next call** (`REQUIRED`), even within the same tick. A fully
   drained wheel is not looked at again until the tick changes. This is the 3-state version of
   Caffeine's `drainStatus`.
-- **Reads stay out.** The one exception is an expired hit, which has already paid for the clock.
+- **Reads never remove entries and never wait** (fixed 2026-11-30, after a deadlock).
+  - **The rule:** removing an entry locks its bin. A thread may already hold a bin lock when it
+    reads: the `ConcurrentHashMap` contract lets compute functions read the map, and listeners that
+    run under the lock read it too.
+  - **What went wrong before:** reads used to run full maintenance. Two compute functions on two
+    bins, each reading an expired entry, then removed entries in each other's bins, and each waited
+    for the bin lock the other held.
+  - **The other path:** `nextExpiryDelay()` used to wait for a running drain. Called from such a
+    function while the drainer (on a factory cache, the timekeeper) waited for that function's bin,
+    it deadlocked, and every cache of the factory stopped expiring.
+  - **Now:** reads do only the lock-free part, and hand the due entries off (§9.3). The next write,
+    the timekeeper or `expireNow()` removes them. `expireNow()` still waits for a running drain, so
+    it must not be called while holding a bin lock: a compute function counts as holding one.
 
 ### 9.2 Bounded work per run
 
@@ -856,8 +874,8 @@ than one drainer could transfer caused an `OutOfMemoryError` within 2 s.
 
 | Method | Purpose |
 |---|---|
-| `expireNow()`, `expireNow(budget)` | removes everything due now (or up to a budget) on this thread, like Coherence's `evict()` or Caffeine's `cleanUp()`. Waits for a concurrent drain; returns 0 when called from a listener inside a drain |
-| `nextExpiryDelay(unit)` | time until the earliest indexed entry may be due: 0 if work is due now, `Long.MAX_VALUE` if nothing is indexed. It may be early, never late. An application can use it to schedule `expireNow()` itself |
+| `expireNow()`, `expireNow(budget)` | removes everything due now (or up to a budget) on this thread, like Coherence's `evict()` or Caffeine's `cleanUp()`. Waits for a concurrent drain; returns 0 when called from a listener inside a drain. Must not be called from a compute function or an under-lock listener (§9.1) |
+| `nextExpiryDelay(unit)` | time until the earliest indexed entry may be due: 0 if work is due now, `Long.MAX_VALUE` if nothing is indexed. It may be early, never late. It never waits: while a drain runs it returns 0. An application can use it to schedule `expireNow()` itself |
 | `expiryStats()` | entries expired, drain runs, and runs that hit a budget. If the last keeps rising, maintenance is falling behind |
 
 **Why.** Without a timekeeper, an idle map removes nothing. These methods give the application
@@ -877,8 +895,9 @@ control without the map owning a thread.
     removes the entry within about a tick.
   - Valkey and Coherence's `LocalCache` behave the same way. Hazelcast reports expiry on the read
     that finds it, which needs a single owner thread.
-- **`size()` may count expired entries** not yet removed. It runs due maintenance first, so it is
-  usually close. Under concurrency it is an estimate anyway, as in CHM.
+- **`size()` may count expired entries** not yet removed: as a read, it never removes any (§9.1). On
+  a factory cache the timekeeper removes them within about a tick; on a standalone map, the next
+  write does. Under concurrency it is an estimate anyway, as in CHM.
 
 ---
 
@@ -905,7 +924,15 @@ public interface MapListener<K,V> {                  // every method defaults to
   on every add or remove: registering is rare, dispatching is hot.
   - A write finds the interested registrations with one array read.
   - It does one hash lookup more, only when per-key registrations exist.
-- **Listener exceptions** are caught and logged; they never break the map operation.
+- **Listener failures never corrupt the map.**
+  - A `RuntimeException` is caught and logged.
+  - An `Error` (`AssertionError`, `StackOverflowError`, ...) is caught at the delivery boundary.
+    The other listeners still get the event, and the map completes the write's bookkeeping:
+    indexing, counting and removal. Only then is the `Error` rethrown to the thread that made the
+    change. On the timekeeper and event threads it is logged.
+  - Before 2026-11-30 an `Error` escaped at once. That left entries never indexed for expiry (so
+    never removed), counts wrong, and, during `clear()` or an expiry drain, entries that were
+    never removed.
 
 **Why this shape.**
 - Coherence's `MapListener`/`MapEvent` model, in which an expiry is a synthetic delete, is well
@@ -1103,13 +1130,19 @@ factory's caches.
 
 | Path | Clock | Effect |
 |---|---|---|
-| reads (`get`, `containsKey`, traversal snapshots) | the **cached** tick | one volatile read, of a cache line that changes about 30 times a second |
-| writes, compute, drains | the **real** clock, once per operation | deadlines always come from real time |
+| reads (`get`, `containsKey`, `getTtl`, traversal snapshots) | the **cached** tick | one volatile read, of a cache line that changes about 30 times a second |
+| writes (including `setTtl`), compute, drains | the **real** clock, once per operation | deadlines always come from real time |
 
 - **Never early.** The cached tick is computed from real time, so it is never ahead of it. A stalled
   timekeeper can make an entry stay visible longer, but can never make it expire early.
 - **Why writes keep the real clock.** Using the cached tick for writes would need a safety margin,
   and a long enough stall would break any margin.
+- **Visibility stays monotonic.** The real clock runs ahead of the cached tick. So when a write
+  finds an entry expired, it must **remove** it under the bin lock it holds. Otherwise a following
+  read, still on the older cached tick, would see the entry again. Every write already did this
+  except `setTtl`, which used to leave it for the drain; `getTtl` used to decide with the real
+  clock. Both made an entry reappear after it was reported gone. The randomized stress test found
+  this on 16 CPUs, where the cached tick lags more; both were fixed on 2026-11-30.
 
 **Cleanup**
 - At each tick boundary, and while some cache still has work left, the timekeeper runs one budgeted
@@ -1356,9 +1389,9 @@ When writes stop, only the factory cache empties itself.
 
 | Suite | Tests | What it checks |
 |---|---|---|
-| `ExpiryTest` | 32 | with a manual ticker: rounding, every TTL argument, every write path on expired entries, views and bulk operations, budgets, re-filing, long TTLs, resizes and tree bins, serialization, drains inside a compute, the untimed→timed race, shared expiry, compaction |
-| `EventTest` | 17 | what each operation reports; lite and per-key registrations; flattening; a multi-threaded mode-A replay against a model |
-| `FactoryTest` | 22 | registry, schemes, conflicts, destroy and close, one thread for many caches, cached tick against the real clock, fallback, `MANUAL` and `OFF`, timely expiry by the real thread, identity in the timekeeper's work list, destroyed caches kept off it (also while a destroy races the first TTL write) |
+| `ExpiryTest` | 34 | with a manual ticker: rounding, every TTL argument, every write path on expired entries, views and bulk operations, budgets, re-filing, long TTLs, resizes and tree bins, serialization, drains inside a compute, the untimed→timed race, shared expiry, compaction, reads inside compute functions and `nextExpiryDelay` inside one never deadlocking |
+| `EventTest` | 20 | what each operation reports; lite and per-key registrations; flattening; a multi-threaded mode-A replay against a model; listener `Error`s on writes, expiry drains and `clear()` leaving the map consistent |
+| `FactoryTest` | 23 | registry, schemes, conflicts, destroy and close, one thread for many caches, cached tick against the real clock, fallback, `MANUAL` and `OFF`, timely expiry by the real thread, identity in the timekeeper's work list, destroyed caches kept off it (also while a destroy races the first TTL write), an entry reported gone by `setTtl`/`getTtl` staying gone for reads on the cached tick |
 | `AsyncEventTest` | 15 | mode D: queue order with wrap-around, rejection and `rejectItem`, per-key order across modes A, B and D, destroy and flush, thread lifecycle, a multi-threaded replay |
 | `DifferentialTest` | 3 | 300 K random operations against the JDK map, without TTLs, with a long default TTL, and with mixed never-expiring entries; the results must be identical |
 | `ochm-tests-stress` | 4 | per-thread model checking of 13 operations with random TTLs, with and without a timekeeper; event shadows in every delivery mode must equal the map; `clear()` races; the index and the intake stay bounded under full-speed put+remove |
@@ -1372,7 +1405,10 @@ When writes stop, only the factory cache empties itself.
 - the traversal split (§6.2);
 - the get-first pre-check ignoring expiry (§7.4);
 - identity in the work list (§11.3);
-- refusing destroyed caches in the work list (§11.3): both of its tests fail without it.
+- refusing destroyed caches in the work list (§11.3): both of its tests fail without it;
+- read-path maintenance without removal, and `nextExpiryDelay` without waiting (§9.1): both deadlock tests fail on the code before the fix;
+- `setTtl` removing, and `getTtl` reading on the cached tick (§11.3): the test fails without it.
+- holding a listener `Error` back until the bookkeeping is done (§10.1): all three tests fail without it.
 
 **Long run.** A stress run of 600 s per test, about 20 billion operations, passed.
 
@@ -1413,6 +1449,9 @@ Made later, from measurements or tests:
 | intake back-pressure | §9.5 |
 | one timekeeper and one set of dispatchers per factory; the work list held by identity | §11.3, §10.6 |
 | the interface chain as the API | §12 |
+| reads never remove entries or wait for a drain | §9.1 |
+| a write that finds an entry expired removes it; `getTtl` uses the read clock | §11.3 |
+| a listener `Error` is rethrown only after the operation is complete | §10.1 |
 
 ---
 

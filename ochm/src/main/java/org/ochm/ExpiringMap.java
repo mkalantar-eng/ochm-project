@@ -117,16 +117,20 @@ public interface ExpiringMap<K,V> extends ObservableMap<K,V> {
     Duration defaultTtl();
 
     /**
-     * The number of mappings as a long. Runs due expiry maintenance first,
-     * and may still count expired entries not yet removed.
+     * The number of mappings as a long. May count expired entries not yet
+     * removed: like every read, it runs only the lock-free part of due
+     * maintenance; removal is left to writes, the timekeeper and
+     * {@link #expireNow()}.
      */
     long mappingCount();
 
     /**
      * Removes every entry whose deadline has passed, on this thread (as
      * Coherence's {@code evict()} or Caffeine's {@code cleanUp()}). Waits
-     * for a concurrent drain to finish first. Returns 0 at once when
-     * called from a listener inside a drain.
+     * for a concurrent drain to finish first, so it must not be called
+     * from a compute function or a {@link Delivery#SYNC_UNDER_LOCK}
+     * listener (that drain may wait for the bin lock the caller holds).
+     * Returns 0 at once when called from a listener inside a drain.
      *
      * @return the number of entries removed by this call
      */
@@ -146,7 +150,8 @@ public interface ExpiringMap<K,V> extends ObservableMap<K,V> {
      * scheduling {@link #expireNow()}: 0 if work is due now, or
      * {@code Long.MAX_VALUE} if nothing is indexed. The answer may be
      * early (an entry far in the future can share a wheel slot with a
-     * nearer tick), never late.
+     * nearer tick), never late. Never waits: while another thread runs
+     * maintenance it returns 0, so it is safe anywhere.
      *
      * @throws NullPointerException if unit is null
      */

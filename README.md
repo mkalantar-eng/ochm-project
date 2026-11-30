@@ -9,7 +9,7 @@ and event threads.
 |---|---|
 | [`ochm`](ochm) | The library (package `org.ochm`) and its unit tests. No runtime dependencies. |
 | [`ochm-samples`](ochm-samples) | Real-world usage samples (`org.ochm.samples`), each with a test and a live demo (`ochm-samples/run.sh`). |
-| [`ochm-tests-jmh`](ochm-tests-jmh) | JMH benchmarks and runners (`org.ochm.bench`): ochm against the JDK map, Caffeine 3.3.1 and Coherence CE 26.1, expiry churn, memory per entry (`ochm-tests-jmh/bench.sh`). |
+| [`ochm-tests-jmh`](ochm-tests-jmh) | JMH benchmarks and runners (`org.ochm.bench`): ochm against the JDK map, Caffeine 3.3.1 and Coherence CE 26.1, expiry churn, memory per entry (`ochm-tests-jmh/bench.sh`); a large-heap G1 comparison (`ochm-tests-jmh/large-heap.sh`). |
 | [`ochm-tests-stress`](ochm-tests-stress) | Randomized multi-threaded stress tests: per-thread models, event shadows for every delivery mode, `clear()` races, expiry-index and intake bounds under full-speed churn. 6 s per test in a normal build; `-Dstress.seconds=600` for a long run. |
 | [`docs`](docs) | Developer manual (`docs/developer-manual.md`: API, recipes, best practices, pitfalls), architecture and design (`docs/architecture.md`: from `ConcurrentMap` and CHM to OCHM, step by step, with the reason for every decision), the original design notes and measurement log (`docs/design-history.md`), and benchmark results (`docs/bench-results/`). |
 

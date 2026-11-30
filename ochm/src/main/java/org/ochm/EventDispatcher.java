@@ -259,10 +259,13 @@ final class EventDispatcher {
     private static void deliver(ObservableConcurrentHashMap.WriteOp op) {
         MapEvent<?,?> e1 = op.e1, e2 = op.e2;
         var map = (e1 != null ? e1 : e2).map();
+        Throwable failure = null;           // a listener's Error: logged by run(), lane goes on
         if (e1 != null && !map.eventsDiscarded)
-            ListenerSupport.deliver(op.regs, Delivery.ASYNC, e1);
+            failure = ListenerSupport.deliver(op.regs, Delivery.ASYNC, e1);
         if (e2 != null && !map.eventsDiscarded)
-            ListenerSupport.deliver(op.regs, Delivery.ASYNC, e2);
+            failure = ListenerSupport.first(failure, ListenerSupport.deliver(op.regs, Delivery.ASYNC, e2));
+        if (failure != null)
+            ObservableConcurrentHashMap.rethrowListenerFailure(failure);
     }
 
     private void run(Lane lane) {
