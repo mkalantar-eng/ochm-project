@@ -26,7 +26,7 @@ import com.sun.management.GarbageCollectionNotificationInfo;
  * <pre>
  *   LargeHeapRunner --workload populate|mixed|churn|removeChurn --variant impl:mode
  *                   [--keys N] [--threads T] [--seconds S] [--ttl-s X] [--rate R]
- *                   [--min-available-gb G]
+ *                   [--min-available-gb G] [--sample-s S]   (removeChurn live-heap sampling, default 30)
  * </pre>
  * Variants are those of {@link CacheAdapters} (jdk:none, ocm:none, ocm:default,
  * ocmCache:default, caffeine:none, caffeine:default, ...).
@@ -53,6 +53,7 @@ public final class LargeHeapRunner {
         int seconds = 120, ttlS = 20;
         long rate = 2_000_000;
         double minAvailableGb = 4;
+        int sampleS = 30;
         for (var i = 0; i < args.length; i++) {
             switch (args[i]) {
                 case "--workload" -> workload = args[++i];
@@ -63,6 +64,7 @@ public final class LargeHeapRunner {
                 case "--ttl-s" -> ttlS = Integer.parseInt(args[++i]);
                 case "--rate" -> rate = Long.parseLong(args[++i]);
                 case "--min-available-gb" -> minAvailableGb = Double.parseDouble(args[++i]);
+                case "--sample-s" -> sampleS = Integer.parseInt(args[++i]);
                 default -> throw new IllegalArgumentException("unknown option " + args[i]);
             }
         }
@@ -87,7 +89,7 @@ public final class LargeHeapRunner {
             case "churn" -> churn(c, variant, threads, seconds, ttlS, rate, r, gc, base);
             case "removeChurn" -> {
                 populate(c, keys, threads, r, base);
-                removeChurn(c, keys, threads, seconds, r, gc, base);
+                removeChurn(c, keys, threads, seconds, sampleS, r, gc, base);
             }
             default -> throw new IllegalArgumentException("unknown workload " + workload);
         }
@@ -210,7 +212,7 @@ public final class LargeHeapRunner {
         r.put("idleMB", liveHeap() / 1e6);
     }
 
-    static void removeChurn(CacheAdapters.TtlCache c, int keys, int threads, int seconds, Result r,
+    static void removeChurn(CacheAdapters.TtlCache c, int keys, int threads, int seconds, int sampleS, Result r,
                             GcMonitor gc, long base) throws InterruptedException {
         var ops = new LongAdder();
         var stop = new AtomicLong(System.nanoTime() + seconds * 1_000_000_000L);
@@ -221,7 +223,7 @@ public final class LargeHeapRunner {
         var sampler = Thread.ofPlatform().daemon().start(() -> {
             try {
                 for (;;) {
-                    Thread.sleep(30_000);
+                    Thread.sleep(sampleS * 1000L);
                     var live = liveHeap();
                     samples.add((live - base) / 1e6);
                     log("removeChurn t=%.0fs ops=%,d size=%,d liveHeap=%.0f MB",

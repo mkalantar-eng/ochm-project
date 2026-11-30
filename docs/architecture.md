@@ -848,6 +848,18 @@ the slot is put back), and the status stays `REQUIRED`.
 - **Mistakes are harmless.** The checks are conservative: an error can only leave some garbage for
   the next sweep, never drop a live entry's reference.
 
+**Measured at large scale.** With 50 M live entries under full-speed put+remove churn (1 h TTL,
+36 GB heap), the live heap swings between the entries' own size and about 1.8× it.
+
+**Earlier sweeps, tried and rejected (2026-11-30).**
+- **What was tried:** starting at garbage above half the entries, and visiting 4 nodes per filed
+  node instead of 2.
+- **Gain:** the peak dropped by a quarter: 155 → 116 B per entry, below Caffeine's 124.
+- **Cost:** put+remove throughput fell 13–15 % in a controlled A/B, because the extra visits run
+  on the single drainer thread.
+- **Decision:** throughput was preferred, so the settings above stay.
+- **Measurements:** `docs/bench-results/2026-11-30-large-heap-g1/` (addendum).
+
 ### 9.5 Intake back-pressure
 
 **Problem.** The stress test found it: the intake stacks have no limit. Seven writers pushing faster

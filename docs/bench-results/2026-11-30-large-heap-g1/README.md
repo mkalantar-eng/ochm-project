@@ -126,3 +126,45 @@ visibility (`docs/architecture.md` §9.1, §11.3).
   it too: a removed entry is dropped when its deadline comes round.
 - **Write-heavy TTL workloads on many cores are limited by the single drainer**, at about
   8–9 M timed inserts/s here.
+
+## Addendum: earlier index sweeps, tried and rejected
+
+**Question.** Can faster index sweeps lower the memory kept for removed entries (removeChurn above)?
+
+**Two knobs.**
+- When a sweep starts: index garbage above 1× the entries today.
+- How fast it runs: 2 extra node visits per node the intake files today.
+
+**Setup.** Same machine and heap as above: removeChurn, `ocm:default`, 50 M live keys, live heap sampled every 10 s (`--sample-s`).
+
+*Pairs/s: HIGHER is better; peak bytes per entry: LOWER is better (the entries alone take 84 B).*
+
+| Sweep at garbage / visits per filed node | pairs/s (M) | live heap range (GB) | peak B/entry |
+|---|---|---|---|
+| 100 % / 2 (current) | 3.49 | 4.37 – 7.55 | 151 |
+| 25 % / 2 | 3.30 | 4.26 – 7.63 | 153 |
+| 25 % / 4 | 2.51 | 4.25 – 5.38 | 108 |
+| 50 % / 4 | 3.62 | 4.24 – 5.83 | 117 |
+| 100 % / 4 | 2.95 | 4.24 – 7.71 | 154 |
+| 50 % / 6 | 3.17 | 4.20 – 5.96 | 119 |
+| 50 % / 8 | 3.21 | 4.31 – 5.56 | 111 |
+
+**What the table shows.**
+- Both knobs are needed: starting earlier alone, or running faster alone, did not lower the peak.
+- Single runs vary by about ±10 %, which hid the cost; a controlled A/B was needed.
+
+**Controlled A/B** (180 s, 30 s sampling, runs alternating, old against 50 % / 4):
+
+| Run | pairs/s (M) | peak B/entry |
+|---|---|---|
+| old 1 | 3.33 | 155 |
+| new 1 | 2.85 | 115 |
+| old 2 | 3.94 | 156 |
+| new 2 | 3.41 | 118 |
+
+With 50 % / 4, end-of-run heap in the mixed workload also fell: 151 → 135 B (standalone), 162 → 116 B (factory cache).
+
+**Decision: keep the old sweeps.**
+- **Gain:** −25 % peak memory in remove-heavy TTL caches.
+- **Cost:** −13 to −15 % put+remove throughput at full speed on 16 threads. The extra visits run on the single drainer thread, which already limits TTL writes.
+- Throughput was preferred. Lowering the retention without that cost needs a parallel index (several drainers), or unlinking removed nodes (+8 B per entry).

@@ -1320,9 +1320,32 @@ Committed on request (*"commit it"*), with this transcript; to be pushed by the 
 ---
 
 
+## 51. Earlier index sweeps: measured, then rejected
+
+*"start with the earlier sweeps"*
+
+**Goal:** lower the memory held for removed TTL entries. On a 36 GB heap the live heap swung up to 1.8× the entries' size.
+
+**Method:** the sweep trigger (garbage above 100 % of the entries) and the sweep speed (2 visits per filed node) were made temporarily settable. Seven combinations were measured on removeChurn (50 M live keys, 10 s live-heap sampling; new runner option `--sample-s`).
+- Starting earlier alone (25 %/2) or sweeping faster alone (100 %/4) did not lower the peak.
+- 50 %/4 cut it from 151 to 117 B per entry, and single runs suggested no throughput cost.
+- Confirming runs at 50 %/4:
+  - removeChurn peak: 117 B (standalone) and 120 B (factory cache), against 151–153 before;
+  - mixed workload, end of run: 135 B (was 151) standalone and 116 B (was 162) factory cache;
+  - Caffeine: 124 B in removeChurn, 137 B at the end of mixed.
+
+**Controlled A/B** (old against new, alternating, twice each, 30 s sampling): pairs/s 3.33 / 2.85 / 3.94 / 3.41. That is −13 to −15 % throughput for −25 % peak memory. The extra visits run on the single drainer thread, which already limits TTL writes; the single runs' ±10 % noise had hidden the cost.
+
+**Decision (user):** *"Revert to the old sweeps"*. The map class is back to the committed version. The measurements are kept in the large-heap results README (addendum) and in architecture §9.4.
+
+119 tests pass. Committed on request (*"commit it. go ahead with TimeNode as new branch..."*), with this transcript; to be pushed by the user.
+
+---
+
+
 ## Appendix: open items at the end of the session
 
-- §50 is committed, not pushed from the VM (the user pushes).
+- §50–51 are committed on master, not pushed from the VM (the user pushes).
 - Everything through §49 is committed and pushed (`origin/master` at a3fef37; the user pushed §49). The rewritten history (without the session log) was force-pushed by the user before that.
 - Decision pending from the user: `TimedNode` (c).
 - Through §42:
