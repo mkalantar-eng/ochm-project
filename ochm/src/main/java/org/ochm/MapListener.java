@@ -37,10 +37,20 @@ public interface MapListener<K,V> extends EventListener {
     default void entriesCleared(ObservableMap<K,V> source) {}
 
     /**
-     * An event for this listener was <em>not</em> delivered because its
-     * asynchronous delivery queue was full (decision D8). Called on the
-     * writing thread, outside any lock; it must be cheap. The listener now
-     * has a gap in its event stream for {@code event.getKey()}.
+     * Something was <em>not</em> done, for one of two reasons, which
+     * {@code event.getCause()} tells apart. Called on the writing thread,
+     * outside any lock, in every delivery mode; it must be cheap.
+     * <ul>
+     *   <li>{@link MapEvent.Cause#MAP_FULL}: the map was at its maximum size
+     *       ({@code setMaxSize}, {@code CacheConfig.maxSize}), so the insert
+     *       described by the event was dropped. Nothing was stored, and the
+     *       caller saw an ordinary result (null). Sent to every listener
+     *       registered for the key.</li>
+     *   <li>any other cause: an event for this listener was not delivered
+     *       because its asynchronous delivery queue was full (decision D8).
+     *       The listener now has a gap in its event stream for
+     *       {@code event.getKey()}.</li>
+     * </ul>
      */
     default void rejectItem(MapEvent<K,V> event) {}
 

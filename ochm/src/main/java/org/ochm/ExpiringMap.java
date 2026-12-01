@@ -160,4 +160,18 @@ public interface ExpiringMap<K,V> extends ObservableMap<K,V> {
 
     /** Returns a snapshot of this map's expiry counters (design §9.6). */
     ExpiryStats expiryStats();
+
+    /**
+     * The maximum size, or 0 if there is none (design §10.9). While the
+     * map holds at least this many entries, a write that would add one
+     * is dropped: it stores nothing, returns as if the key had been
+     * absent, and listeners get {@link MapListener#rejectItem} with cause
+     * {@link MapEvent.Cause#MAP_FULL}. Nothing is evicted. Approximate
+     * under concurrent inserts: the map can go over by a few entries per
+     * writing thread.
+     */
+    long maxSize();
+
+    /** Inserts dropped because the map was at its maximum size. */
+    long rejectedInsertCount();
 }

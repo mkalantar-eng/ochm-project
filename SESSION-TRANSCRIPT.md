@@ -1445,6 +1445,53 @@ Caffeine holds less memory for removed entries (124 against 151–166 B at peak)
 ---
 
 
+## 54. Maximum size that rejects instead of evicting (branch `max-size`, 2026-12-01)
+
+*"i mis-explain a requirement. i want the ttl-aware map to have maximum size and if the map will be full then no eviction will be employed but only the map will reject the new incoming items with rejectItem event"*
+
+**User decisions** (asked):
+- **Silent:** the caller sees an ordinary result, and only `rejectItem` reports the drop.
+- **Approximate:** the limit reads the striped counter; no exact reservation.
+
+**API:**
+- `setMaxSize(long)` and `maxSize()` on the map; `ExpiringMap.maxSize()`, `rejectedInsertCount()`;
+- `CacheConfig.Builder.maxSize(long)`;
+- `MapEvent.Cause.MAP_FULL` and `isMapFull()`.
+- `rejectItem` now has two causes. Its event has id `ENTRY_INSERTED`, the key and the dropped value. It goes to every registration for the key, in every mode, on the writer, after the lock.
+- The limit is serialized (field `maxSize`; older streams: none).
+
+**Rules:**
+- **Dropped:** writes that would add a node: empty bin, chain tail, tree bin (absent key).
+- **Always proceed:** updates, removals, and writes over an expired entry of the same key (node reuse).
+- `computeIfAbsent` does not call its function when full; `compute` must.
+- Rejected writes still run maintenance.
+
+**Bugs and costs found while building it:**
+- **Cost:** summing the counter cells on every insert made bounded inserts 2–3× slower (40 → 13 M/s without TTL, 20 → 13 with).
+  - **Fix:** `sizeSeen`, a sampled sum, refreshed by one insert in 64. The counter is summed exactly only within 4,096 of the limit; the risk of missing that window is about e^-64.
+  - **After the fix:** a limit costs nothing measurable with a TTL; without one, inserts run at 34–38 against 36–47 M/s.
+- **Seeding:** `setMaxSize` and deserialization must seed the sample. Without that, inserts went 23–37 over the limit (mutation check).
+- **Overshoot is real but small:** 1–6 over 20,000 with 8 writers. One sampled run under test load saw 53, so the test bound is 16 per writer.
+
+**`MaxSizeTest` (15 tests).** Mutation checks were caught at every insert point:
+- the fast path;
+- chain and tree in `putVal`;
+- maintenance on rejection;
+- `computeIfAbsent` (chain and tree: function called first);
+- `compute` tree;
+- `merge` chain;
+- `computeIfAbsent` empty bin;
+- no sample refresh;
+- no seeding in the setter or in `readObject`.
+
+The first run left the `computeIfAbsent` chain mutation alive; the test was tightened.
+
+**Checks:** 148 tests pass.
+
+**Docs:** architecture §10.9 (new), §16, §17 and the §10.1 listener comment; manual §3.6 (new), the listener table, the config table, pitfalls 8.27/8.27a, §2.3 and the checklist.
+
+---
+
 ## Appendix: open items at the end of the session
 
 - §50–51 are committed on master (ced3002). §52 is on branch `timednode-sharded`, not committed.

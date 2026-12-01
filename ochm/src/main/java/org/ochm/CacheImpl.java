@@ -31,6 +31,7 @@ final class CacheImpl<K,V> extends ObservableConcurrentHashMap<K,V> implements C
         this.drainTimeBudget = config.drainTimeBudget().toNanos();
         this.wheelSlots = config.wheelSlots();
         this.expiryShards = config.expiryShards();
+        setMaxSize(config.maxSize());
         setClearEvents(config.clearEvents());
     }
 

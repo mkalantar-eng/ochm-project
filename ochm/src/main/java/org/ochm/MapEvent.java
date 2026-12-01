@@ -20,7 +20,14 @@ public final class MapEvent<K,V> {
         /** A caller's operation (put, remove, compute, clear, ...). */
         EXPLICIT,
         /** The entry's time-to-live ran out. */
-        EXPIRED
+        EXPIRED,
+        /**
+         * The map was at its maximum size, so an insert was dropped. Only
+         * {@link MapListener#rejectItem} receives such events, with id
+         * {@link #ENTRY_INSERTED}: the key and the value that was not stored
+         * (null if it was never computed, as in a refused computeIfAbsent).
+         */
+        MAP_FULL
     }
 
     private final ObservableConcurrentHashMap<K,V> source;
@@ -60,10 +67,12 @@ public final class MapEvent<K,V> {
     public V getNewValue() { return newValue; }
     /** Why the change happened. */
     public Cause getCause() { return cause; }
-    /** True if the map, not a caller, caused the change (Coherence naming). */
-    public boolean isSynthetic() { return cause != Cause.EXPLICIT; }
+    /** True if the map, not a caller, caused the change (Coherence naming): an expiry. */
+    public boolean isSynthetic() { return cause == Cause.EXPIRED; }
     /** True for the deletion of an expired entry. */
     public boolean isExpired() { return cause == Cause.EXPIRED; }
+    /** True for an insert dropped because the map was at its maximum size. */
+    public boolean isMapFull() { return cause == Cause.MAP_FULL; }
 
     @Override
     public String toString() {
@@ -72,7 +81,7 @@ public final class MapEvent<K,V> {
             case ENTRY_UPDATED -> "UPDATED";
             default -> "DELETED";
         };
-        return "MapEvent{" + type + (cause == Cause.EXPIRED ? "(EXPIRED)" : "")
+        return "MapEvent{" + type + (cause == Cause.EXPLICIT ? "" : "(" + cause + ")")
             + ", key=" + key + ", old=" + oldValue + ", new=" + newValue + "}";
     }
 

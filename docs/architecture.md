@@ -1006,7 +1006,7 @@ public interface MapListener<K,V> {                  // every method defaults to
     void entryUpdated (MapEvent<K,V> e);
     void entryDeleted (MapEvent<K,V> e);             // explicit removal, or expiry (e.isExpired())
     void entriesCleared(ObservableMap<K,V> source);  // clear() with ClearEvents.CLEARED
-    void rejectItem   (MapEvent<K,V> e);             // mode D queue full: e was not delivered
+    void rejectItem   (MapEvent<K,V> e);             // not done: mode D queue full, or map full (§10.9)
     void cacheDestroyed(ObservableMap<K,V> source);  // the factory destroyed the cache
 }
 // MapEvent: id (INSERTED | UPDATED | DELETED), key, oldValue, newValue,
@@ -1179,6 +1179,68 @@ most listeners, so the user chooses.
 - One volatile read (`listeners == null`), folded into the fast-path check of §7.3.
 - No event objects and no `WriteOp`.
 - With listeners but no `ASYNC` registration, a write pays two more field checks.
+
+### 10.9 Maximum size: reject, never evict (added 2026-12-01)
+
+**The requirement.** A map or cache can have a maximum size. A full map evicts nothing. It drops
+writes that would add an entry and tells listeners through `rejectItem`.
+
+**Behaviour.**
+- **What is dropped:** a write that would **add** an entry while `size() >= maxSize`. That covers
+  `put`, `putIfAbsent`, `computeIfAbsent`, `compute` and `merge` on an absent key, the TTL
+  overloads, and `putAll` entry by entry. A dropped write stores nothing, and the caller sees an
+  ordinary result: `null`, as if the key had been absent. This is silent rejection, the user's
+  choice over throwing.
+- **What always proceeds:** updates of existing keys, removals, and writes over an **expired**
+  entry of the same key, which reuse its node and do not change the size.
+- **How it is reported:** `rejectItem(event)` on every registration for the key, in **every**
+  delivery mode, on the writing thread, after the bin lock. The event has id `ENTRY_INSERTED`,
+  cause `MAP_FULL` (`isMapFull()`), the key and the value that was not stored.
+  `rejectedInsertCount()` counts them.
+- **Per operation:**
+  - `computeIfAbsent` does **not** call its function when the map is full, so a loader is not run
+    for nothing. Its event carries no value.
+  - `compute` must call its function to know whether it inserts; a non-null result is then
+    dropped. A null result is no insert and is not reported.
+- **Setting the limit:** `setMaxSize(n)` on any map, at any time, or `CacheConfig.Builder.maxSize(n)`;
+  0 means none. Lowering the limit below the current size removes nothing. It is serialized, and
+  all entries are restored, even above it.
+
+**Design decisions.**
+- **Approximate, not exact (the user's choice).** An exact limit needs a shared reservation
+  counter: one contended atomic operation per insert and per removal. The check reads the map's
+  existing striped counter instead. That sum is not a snapshot, so concurrent inserts can overshoot
+  by a few entries per writing thread. Measured with 8 writers on a 20,000 limit: 1–6 over.
+- **Summing only near the limit.** Summing reads every counter cell, each written by another thread.
+  Done on every insert, it made bounded inserts 2–3× slower (40 → 13 M/s without TTLs).
+  - Within 4,096 entries of the limit, every insert sums exactly.
+  - Farther away, an insert trusts `sizeSeen`, a recent sum that one insert in 64 refreshes (each
+    thread's own random choice).
+  - `sizeSeen` can only be too low by the inserts since its refresh. More than 4,096 of those
+    happen first with probability about e^-64.
+  - It can be too high after removals, which only means summing.
+  - `setMaxSize` and deserialization seed it, because the map may already be near its new limit.
+- **The checks sit where a node would be created:** the empty-bin CAS, the chain tail, and the tree
+  bin (absent key only). So updates pay nothing.
+- **Unbounded maps stay on the JDK fast path.** The guard of §7.3 gains one field read
+  (`maxSize != 0`).
+- **Rejected writes still run maintenance.** Without a timekeeper and with no other writers, only
+  rejected writes run, so they must remove expired entries, or a full map stays full forever.
+  `MaxSizeTest` checks this.
+
+**Measured** (16 threads, 32 M unique keys, M inserts/s; HIGHER is better).
+
+| | no limit | limit not reached |
+|---|---|---|
+| no TTL | 36–47 | 34–38 (off the JDK fast path) |
+| TTL | 18–23 | 19–22 |
+
+- A full map drops puts at about 220 M/s: no allocation, no shared writes.
+- A TTL cache churning at a 1M limit handles about 95 M puts/s, most of them dropped; expired
+  entries free their slots.
+
+**Caveat.** `keySet(v).add` and `entrySet().add` report "added" when `put` returns null, so they
+return true for a dropped key.
 
 ---
 
@@ -1531,6 +1593,7 @@ When writes stop, only the factory cache empties itself.
 | `AsyncEventTest` | 15 | mode D: queue order with wrap-around, rejection and `rejectItem`, per-key order across modes A, B and D, destroy and flush, thread lifecycle, a multi-threaded replay |
 | `ClassLoaderReleaseTest` | 1 | a long-lived thread that delivered a `SYNC_AFTER_LOCK` event does not keep an undeployed application's class loader reachable |
 | `TimedNodeTest` | 7 | plain and timed node classes; a plain entry replaced by a `TimedNode` at the head, middle and tail of its chain by every write that can add a TTL (value, neighbours, events, expiry); readers and iterators while nodes are replaced (never missing or doubling a key); resize and tree bins keeping the classes apart; serialization; per-key event order under contention while heads are replaced |
+| `MaxSizeTest` | 15 | maximum size: every inserting operation dropped when full, updates and removals not; `computeIfAbsent` not calling its function; expired entries never blocking their key and freeing slots; rejected writes still running maintenance; chain and tree bins; `rejectItem` in every mode on the writer, key listeners, lite; listener writes and failures in `rejectItem`; 16 writers, each insert inserted or rejected exactly once; a TTL cache full under real time; the sampled size seeded by `setMaxSize` and deserialization; serialization |
 | `ShardTest` | 6 | 8 writers on 4 shards, every entry expiring exactly once; a shard whose writers stopped still drained; a busy own shard not starving an abandoned one; `expireNow` from listeners inside drains never waiting; drains of two maps calling each other never deadlocking; `nextExpiryDelay` the earliest over all shards |
 | `DifferentialTest` | 3 | 300 K random operations against the JDK map, without TTLs, with a long default TTL, and with mixed never-expiring entries; the results must be identical |
 | `ochm-tests-stress` | 4 | per-thread model checking of 13 operations with random TTLs, with and without a timekeeper; event shadows in every delivery mode must equal the map; `clear()` races; the index and the intake stay bounded under full-speed put+remove |
@@ -1601,6 +1664,7 @@ Made later, from measurements or tests:
 | `TimedNode` only for entries with a TTL; plain entries are JDK-sized | §5 |
 | the expiry index in shards (one per 4 CPUs by default; `CacheConfig.expiryShards`), each drained by its own writers | §8.2, §9.1 |
 | a thread inside a drain never waits for another drain | §9.1 |
+| a maximum size that rejects (silently, `rejectItem` with `MAP_FULL`) instead of evicting; approximate; the size summed only near the limit | §10.9 |
 
 ---
 

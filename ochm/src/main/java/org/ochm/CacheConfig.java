@@ -23,6 +23,7 @@ public final class CacheConfig<K,V> {
     private final Delivery defaultDelivery;
     private final int wheelSlots;
     private final int expiryShards;
+    private final long maxSize;
     private final int drainNodeBudget;
     private final Duration drainTimeBudget;
 
@@ -33,6 +34,7 @@ public final class CacheConfig<K,V> {
         this.defaultDelivery = b.defaultDelivery;
         this.wheelSlots = b.wheelSlots;
         this.expiryShards = b.expiryShards;
+        this.maxSize = b.maxSize;
         this.drainNodeBudget = b.drainNodeBudget;
         this.drainTimeBudget = b.drainTimeBudget;
     }
@@ -59,6 +61,8 @@ public final class CacheConfig<K,V> {
     public int wheelSlots() { return wheelSlots; }
     /** Expiry index shards, a power of two up to 8; 0 (the default) means one per 4 CPUs. */
     public int expiryShards() { return expiryShards; }
+    /** The maximum size, or 0 (the default) for none; see {@link ExpiringMap#maxSize()}. */
+    public long maxSize() { return maxSize; }
     /** Index nodes visited per maintenance run (design §9.2). */
     public int drainNodeBudget() { return drainNodeBudget; }
     /** Time per maintenance run; zero means no time limit. */
@@ -73,6 +77,7 @@ public final class CacheConfig<K,V> {
         b.defaultDelivery = defaultDelivery;
         b.wheelSlots = wheelSlots;
         b.expiryShards = expiryShards;
+        b.maxSize = maxSize;
         b.drainNodeBudget = drainNodeBudget;
         b.drainTimeBudget = drainTimeBudget;
         return b;
@@ -87,6 +92,7 @@ public final class CacheConfig<K,V> {
             && defaultDelivery == c.defaultDelivery
             && wheelSlots == c.wheelSlots
             && expiryShards == c.expiryShards
+            && maxSize == c.maxSize
             && drainNodeBudget == c.drainNodeBudget
             && drainTimeBudget.equals(c.drainTimeBudget);
     }
@@ -94,7 +100,7 @@ public final class CacheConfig<K,V> {
     @Override
     public int hashCode() {
         return Objects.hash(defaultTtl, initialCapacity, clearEvents, defaultDelivery,
-                            wheelSlots, expiryShards, drainNodeBudget, drainTimeBudget);
+                            wheelSlots, expiryShards, maxSize, drainNodeBudget, drainTimeBudget);
     }
 
     @Override
@@ -103,6 +109,7 @@ public final class CacheConfig<K,V> {
             + ", initialCapacity=" + initialCapacity + ", clearEvents=" + clearEvents
             + ", defaultDelivery=" + defaultDelivery + ", wheelSlots=" + wheelSlots
             + ", expiryShards=" + (expiryShards == 0 ? "auto" : expiryShards)
+            + ", maxSize=" + (maxSize == 0 ? "none" : maxSize)
             + ", drainNodeBudget=" + drainNodeBudget + ", drainTimeBudget=" + drainTimeBudget + "}";
     }
 
@@ -114,6 +121,7 @@ public final class CacheConfig<K,V> {
         private Delivery defaultDelivery = Delivery.SYNC_AFTER_LOCK;
         private int wheelSlots = ObservableConcurrentHashMap.WHEEL_SLOTS;
         private int expiryShards = 0;
+        private long maxSize = 0L;
         private int drainNodeBudget = ObservableConcurrentHashMap.DRAIN_NODE_BUDGET;
         private Duration drainTimeBudget = Duration.ofNanos(ObservableConcurrentHashMap.DRAIN_TIME_BUDGET);
 
@@ -172,6 +180,18 @@ public final class CacheConfig<K,V> {
                     "expiryShards must be 0 (auto) or a power of two <= "
                     + ObservableConcurrentHashMap.MAX_EXPIRY_SHARDS + ": " + n);
             this.expiryShards = n;
+            return this;
+        }
+
+        /**
+         * Maximum number of entries, or 0 (the default) for none. A full
+         * cache evicts nothing: it drops writes that would add an entry
+         * and reports them through {@link MapListener#rejectItem} with
+         * cause {@link MapEvent.Cause#MAP_FULL} (see {@link ExpiringMap#maxSize()}).
+         */
+        public Builder<K,V> maxSize(long n) {
+            if (n < 0) throw new IllegalArgumentException("maxSize < 0: " + n);
+            this.maxSize = n;
             return this;
         }
 

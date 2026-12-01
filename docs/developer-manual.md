@@ -155,7 +155,7 @@ Bytes and pauses: LOWER is better.*
 | Choose | When |
 |---|---|
 | **OCHM** | per-entry TTLs, change events, many caches in one JVM, heavy writes |
-| **Caffeine** | a maximum size with LRU/LFU eviction (OCHM has none, §8.27); remove-heavy caches where memory held for removed entries matters more than throughput; refresh-after-write and other loading features |
+| **Caffeine** | a maximum size with LRU/LFU eviction (OCHM's maximum size rejects instead, §3.6); remove-heavy caches where memory held for removed entries matters more than throughput; refresh-after-write and other loading features |
 | **the JDK map** | no TTLs and no events |
 
 ---
@@ -244,6 +244,48 @@ cleaner.scheduleWithFixedDelay(map::expireNow, 1, 1, TimeUnit.SECONDS);
 If you are doing this for several maps, use a `CacheFactory` instead: its timekeeper does the same
 job for every cache.
 
+### 3.6 Maximum size: a full map rejects new keys
+
+A map or cache can have a maximum size. When it is full, it **evicts nothing**. It drops writes
+that would add a new key and reports them to listeners.
+
+```java
+var sessions = new ObservableConcurrentHashMap<String, Session>(16, Duration.ofMinutes(30));
+sessions.setMaxSize(100_000);                       // 0 = no limit (the default)
+
+Cache<String, Quote> quotes = factory.getCache("quotes", CacheConfig.<String, Quote>builder()
+    .defaultTtl(Duration.ofSeconds(5)).maxSize(1_000_000).build());
+
+quotes.addMapListener(new MapListener<>() {
+    @Override public void rejectItem(MapEvent<String, Quote> e) {
+        if (e.isMapFull())
+            fullDrops.increment();                  // e.getKey(), e.getNewValue(): what was dropped
+    }
+});
+```
+
+- **What a full map drops:** `put`, `putIfAbsent`, `computeIfAbsent`, `compute`, `merge` and
+  `putAll` of a key that is not in the map, with or without a TTL.
+  - The write stores nothing and returns as if the key had been absent (`put` returns null).
+  - `rejectItem` runs for every listener of the key, in every delivery mode, on the writing thread
+    and outside the lock. The event's cause is `MAP_FULL`.
+  - `rejectedInsertCount()` counts the dropped writes.
+- **What always works:** updates of existing keys, removals, and writes over an expired entry of the
+  same key.
+- **Expired entries free their slots** once removed: within about a tick in factory caches, or at
+  the next writes (rejected ones included) or `expireNow()` in standalone maps.
+- **`computeIfAbsent`** doesn't call its function when the map is full, so no load is wasted; the
+  event then has no value. `compute` has to call its function first.
+- **The limit is approximate:** under concurrent inserts the map can go over by a few entries per
+  writing thread. Measured: 1–6 over a 20,000 limit with 8 writers.
+- **Cost:**
+  - Without a TTL, a map with a limit leaves the JDK fast path: inserts run at 34–38 instead of
+    36–47 M/s on 16 threads.
+  - With a TTL, a limit costs nothing measurable.
+  - Dropping a write is cheap: about 220 M rejected puts/s.
+- **Changing the limit:** `setMaxSize` works at any time. Lowering it below the current size removes
+  nothing. The limit is serialized.
+
 ---
 
 ## 4. Events
@@ -266,7 +308,7 @@ MapListener<String, Order> audit = new MapListener<>() {
 | `entryUpdated(e)` | a live entry's value was replaced |
 | `entryDeleted(e)` | an entry was removed explicitly (`e.isExpired()` false) or because it expired (true) |
 | `entriesCleared(map)` | `clear()` ran on a map set to `ClearEvents.CLEARED` |
-| `rejectItem(e)` | an `ASYNC` event for this listener was **not** delivered because the queue was full (§4.5) |
+| `rejectItem(e)` | something was **not** done. Cause `MAP_FULL` (`e.isMapFull()`): the map was at its maximum size, so the insert `e` describes was dropped (§3.6). Otherwise: an `ASYNC` event for this listener was not delivered because the queue was full (§4.5) |
 | `cacheDestroyed(map)` | the factory destroyed the cache; the listener has been removed |
 
 | `MapEvent` accessor | Value |
@@ -396,6 +438,7 @@ Cache<String, Quote> c2 = factory.getCache("quotes");           // the same inst
 | `clearEvents(ClearEvents)` | `NONE` | what `clear()` reports |
 | `defaultDelivery(Delivery)` | `SYNC_AFTER_LOCK` | for `addMapListener(l)` / `addKeyListener(l, k)` |
 | `wheelSlots(int)` | 4096 (≈ 18 min per revolution) | a power of two, at least 64 |
+| `maxSize(long)` | 0 = none | a full cache drops new keys and calls `rejectItem` (§3.6); nothing is evicted |
 | `expiryShards(int)` | 0 = one per 4 CPUs, at most 8 | 1, 2, 4 or 8; more shards let more threads expire in parallel, each costs 16–34 KB |
 | `drainNodeBudget(int)` | 1024 | index nodes per maintenance run |
 | `drainTimeBudget(Duration)` | 1 ms | time per maintenance run; zero = no limit |
@@ -737,6 +780,7 @@ Leave `callerFallback` on: if the timekeeper is stalled, writers keep the caches
 - [ ] Values immutable?
 - [ ] TTLs jittered if many entries are written at once?
 - [ ] Listeners: mode chosen by cost; `rejectItem` handled for `ASYNC`?
+- [ ] A bound needed? Then `maxSize` set, and dropped writes visible: `rejectItem` (`isMapFull()`) or `rejectedInsertCount()` monitored?
 - [ ] Is `clear()` used? Then are `ClearEvents` set, if listeners mirror the cache?
 - [ ] `stats()` exported to your monitoring?
 
@@ -882,9 +926,14 @@ This is inherited from `ConcurrentHashMap`. Load slowly outside the lock (§6.7)
 **8.26 Schemes apply when a cache is created.** `defineScheme` does not change caches that already
 exist, and `getCache(name, config)` ignores schemes.
 
-**8.27 There is no maximum size.** OCHM never evicts entries to save memory: only TTLs and your own
-removals bound it. If you need an LRU or LFU size limit, use a library that provides one (for
-example Caffeine), or enforce a limit yourself.
+**8.27 A maximum size rejects; it never evicts.** With `maxSize` set, a full map drops new keys (§3.6).
+The entries already in it stay until they expire or you remove them. If you need LRU or LFU
+eviction, use a library that provides it (for example Caffeine).
+
+**8.27a A rejected write looks like a successful one to the caller.** `put` returns null either
+way, and `keySet(v).add` and `entrySet().add` return true for a dropped key. Check
+`containsKey`, listen for `rejectItem`, or watch `rejectedInsertCount()`. And `compute` still
+runs its function for an absent key before the result is dropped; `computeIfAbsent` does not.
 
 **8.28 The default factory is shared by the whole JVM.** Libraries that all use
 `CacheFactory.getDefault()` share cache names, and one `close()` closes it for everyone (the next

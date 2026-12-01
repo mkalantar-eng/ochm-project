@@ -673,12 +673,15 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      *   Shift value for indexing within segments.
      * @serialField expiryDefaultTtl long
      *   Default time-to-live in nanoseconds, or Long.MAX_VALUE for never.
+     * @serialField maxSize long
+     *   Maximum size, or 0 for none (absent in older streams: none).
      */
     private static final ObjectStreamField[] serialPersistentFields = {
         new ObjectStreamField("segments", Segment[].class),
         new ObjectStreamField("segmentMask", Integer.TYPE),
         new ObjectStreamField("segmentShift", Integer.TYPE),
         new ObjectStreamField("expiryDefaultTtl", Long.TYPE),
+        new ObjectStreamField("maxSize", Long.TYPE),
     };
 
     /* ---------------- Nodes -------------- */
@@ -973,6 +976,16 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     private transient volatile ListenerSupport listeners;
     /** What clear() reports (decision D6). */
     private transient volatile ClearEvents clearEvents = ClearEvents.NONE;
+    /**
+     * Maximum size, or 0 for none (design §10.9): a write that would add
+     * an entry while size() >= maxSize is dropped and reported through
+     * rejectItem. Approximate under concurrent inserts. Serialized.
+     */
+    private transient volatile long maxSize;
+    /** Inserts dropped because of maxSize; created on the first one. */
+    private transient volatile java.util.concurrent.atomic.LongAdder rejectedInserts;
+    /** A recent size sum (atMaxSize): lets inserts far below maxSize skip summing. */
+    private transient volatile long sizeSeen;
 
     // Set by a CacheFactory before the map is published; defaults for
     // standalone maps. Not serialized.
@@ -1298,13 +1311,14 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
 
     /**
      * Implementation for put and putIfAbsent. While the map has no TTLs
-     * (default "never" and no expiry index) this is the unmodified JDK
+     * (default "never" and no expiry index), no listeners and no maximum
+     * size, this is the unmodified JDK
      * code, so unused expiry costs nothing; otherwise, or if it meets a
      * node with a deadline (a race with a first TTL write), it uses the
      * timed version below. It backs out before changing anything.
      */
     final V putVal(K key, V value, boolean onlyIfAbsent) {
-        if (defaultTtl != TTL_NEVER || index != null || listeners != null)
+        if (defaultTtl != TTL_NEVER || index != null || listeners != null || maxSize != 0L)
             return putVal(key, value, onlyIfAbsent, TTL_DEFAULT);
         if (key == null || value == null) throw new NullPointerException();
         int hash = spread(key.hashCode());
@@ -1401,11 +1415,16 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         Node<K,V> written = null;
         int expiredFound = 0;
         int binCount = 0;
+        boolean rejected = false;          // the map was full (maxSize)
         for (Node<K,V>[] tab = table;;) {
             Node<K,V> f; int n, i, fh; K fk; V fv;
             if (tab == null || (n = tab.length) == 0)
                 tab = initTable();
             else if ((f = tabAt(tab, i = (n - 1) & hash)) == null) {
+                if (atMaxSize()) {
+                    rejected = true;
+                    break;
+                }
                 Node<K,V> x = newNode(hash, key, value, dl);
                 if (insertIntoEmptyBin(tab, i, x, op)) {
                     written = x;
@@ -1441,16 +1460,24 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 }
                                 pred = e;
                                 if ((e = e.next) == null) {
-                                    pred.next = written = newNode(hash, key, value, dl);
-                                    onWrite(op, INS, null, value);
+                                    if (atMaxSize())
+                                        rejected = true;
+                                    else {
+                                        pred.next = written = newNode(hash, key, value, dl);
+                                        onWrite(op, INS, null, value);
+                                    }
                                     break;
                                 }
                             }
                         }
                         else if (f instanceof TreeBin) {
                             TreeBin<K,V> t = (TreeBin<K,V>)f;
+                            TreeNode<K,V> r;
                             binCount = 2;
-                            if ((p = t.putTreeVal(hash, key, value, dl)) == null) {
+                            if (atMaxSize() &&
+                                ((r = t.root) == null || r.findTreeNode(hash, key, null) == null))
+                                rejected = true;    // absent and no room
+                            else if ((p = t.putTreeVal(hash, key, value, dl)) == null) {
                                 written = t.first;
                                 onWrite(op, INS, null, value);
                             }
@@ -1489,6 +1516,10 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                 }
             }
         }
+        if (rejected) {
+            afterWrite(op, null, 0);
+            return rejectInsert(key, value);
+        }
         addCount(1L, binCount);
         afterWrite(op, written, 0);
         return null;
@@ -1508,6 +1539,110 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     /** Counts one entry removed by an already-past TTL. */
     private void countExpired() {
         ensureIndex().expired.increment();
+    }
+
+    /* ---------------- Maximum size (design §10.9) -------------- */
+
+    /**
+     * True if a write that would add an entry must be dropped. Reads the
+     * striped size counter without locking, and that sum is not a
+     * snapshot: concurrent inserts can each see room and together
+     * overshoot by a few entries per writing thread (measured: 1-6 over
+     * 20,000 with 8 writers, design §10.9). Called only where a new node is about to be created
+     * (never for updates, nor for reusing an expired entry's node, which
+     * does not change the size), and only reached by maps with a limit:
+     * the others stay on the JDK fast path.
+     */
+    private boolean atMaxSize() {
+        long m = maxSize;
+        if (m <= 0L)
+            return false;
+        if (sizeSeen + MAX_SIZE_SLACK < m) {    // far below the limit: no sum
+            if ((ThreadLocalRandom.current().nextInt() & (MAX_SIZE_SAMPLE - 1)) == 0)
+                sizeSeen = sumCount();
+            return false;
+        }
+        long s = sumCount();
+        if (s + MAX_SIZE_SLACK < m)
+            sizeSeen = s;                       // far again (removals, expiry)
+        return s >= m;
+    }
+
+    /**
+     * atMaxSize sums the size counter only within this many entries of
+     * the limit. Summing reads every counter cell, each written by another
+     * thread: done on every insert it made bounded inserts 2-3x slower.
+     * Farther away it trusts sizeSeen, refreshed by one insert in
+     * MAX_SIZE_SAMPLE (each thread's own random choice). sizeSeen can only
+     * be too low by the inserts since its refresh, and more than
+     * MAX_SIZE_SLACK of those happen first with probability about
+     * (1 - 1/64)^4096, e^-64. Too high (after removals) only means summing.
+     */
+    static final long MAX_SIZE_SLACK = 4096L;
+    static final int MAX_SIZE_SAMPLE = 64;      // a power of two
+
+    /**
+     * Reports an insert dropped by atMaxSize(): counts it and calls
+     * rejectItem with an INSERTED event of cause MAP_FULL on every
+     * registration for key, in any delivery mode, on this thread, after
+     * the bin lock (the write's maintenance has already run). value is
+     * the value that was not stored, or null if it was never computed
+     * (computeIfAbsent does not call its function when the map is full).
+     * Returns null, which the caller returns: the write is silent.
+     */
+    private V rejectInsert(K key, V value) {
+        java.util.concurrent.atomic.LongAdder r;
+        if ((r = rejectedInserts) == null) {
+            U.compareAndSetReference(this, REJECTEDINSERTS, null,
+                                     new java.util.concurrent.atomic.LongAdder());
+            r = rejectedInserts;
+        }
+        r.increment();
+        ListenerSupport ls = listeners;
+        ListenerSupport.Registration[] regs;
+        if (ls != null && (regs = ls.match(key)).length != 0) {
+            MapEvent<K,V> e = new MapEvent<K,V>(this, INS, key, null, value,
+                                                MapEvent.Cause.MAP_FULL);
+            Throwable failure = null;
+            for (ListenerSupport.Registration reg : regs)
+                failure = ListenerSupport.first(failure, ListenerSupport.reject(reg, e));
+            if (failure != null)
+                rethrowListenerFailure(failure);
+        }
+        return null;
+    }
+
+    /**
+     * Sets the maximum size: a write that would add an entry while the
+     * map holds at least {@code maxSize} entries is dropped. It returns as
+     * if the key had been absent ({@code put} returns null), stores
+     * nothing, and calls {@link MapListener#rejectItem} with an event of
+     * cause {@link MapEvent.Cause#MAP_FULL}. Updates of existing keys,
+     * removals and writes that replace an expired entry always proceed.
+     * Nothing is evicted. The limit is approximate: concurrent inserts
+     * can overshoot it by a few entries per writing thread. Lowering
+     * it below the current size removes nothing; inserts are dropped
+     * until enough entries are removed or expire.
+     *
+     * @param maxSize the maximum number of entries, or 0 for no limit
+     * @throws IllegalArgumentException if maxSize is negative
+     */
+    public void setMaxSize(long maxSize) {
+        if (maxSize < 0L)
+            throw new IllegalArgumentException("maxSize < 0: " + maxSize);
+        sizeSeen = sumCount();              // the map may already be near or above it
+        this.maxSize = maxSize;
+    }
+
+    /** The maximum size, or 0 if there is none. */
+    public long maxSize() {
+        return maxSize;
+    }
+
+    /** Inserts dropped because the map was at its maximum size. */
+    public long rejectedInsertCount() {
+        java.util.concurrent.atomic.LongAdder r = rejectedInserts;
+        return (r == null) ? 0L : r.sum();
     }
 
     /**
@@ -2213,6 +2348,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         streamFields.put("segmentShift", segmentShift);
         streamFields.put("segmentMask", segmentMask);
         streamFields.put("expiryDefaultTtl", defaultTtl);
+        streamFields.put("maxSize", maxSize);
         s.writeFields();
 
         Node<K,V>[] t;
@@ -2251,6 +2387,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         sizeCtl = -1; // force exclusion for table construction
         java.io.ObjectInputStream.GetField fields = s.readFields();
         long dt = fields.get("expiryDefaultTtl", TTL_NEVER);
+        maxSize = Math.max(0L, fields.get("maxSize", 0L));   // all entries are restored, even above it
         ticker = Ticker.system();         // the ticker is not serialized
         long now = ticker.read();
         expiryOrigin = now;
@@ -2345,6 +2482,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             table = tab;
             sizeCtl = n - (n >>> 2);
             baseCount = added;
+            sizeSeen = added;             // for maxSize: the restored map may be above it
             if (timed) {                  // index every entry that has a deadline
                 ensureIndex();
                 Traverser<K,V> it = new Traverser<K,V>(tab, n, 0, n);
@@ -2534,11 +2672,16 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         int expiredFound = 0;
         V val = null;
         int binCount = 0;
+        boolean rejected = false;          // full (maxSize): the function is not called
         for (Node<K,V>[] tab = table;;) {
             Node<K,V> f; int n, i, fh; K fk; V fv;
             if (tab == null || (n = tab.length) == 0)
                 tab = initTable();
             else if ((f = tabAt(tab, i = (n - 1) & h)) == null) {
+                if (atMaxSize()) {
+                    rejected = true;
+                    break;
+                }
                 Node<K,V> r = new ReservationNode<K,V>();
                 synchronized (r) {
                     if (casTabAt(tab, i, null, r)) {
@@ -2602,7 +2745,9 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 }
                                 pred = e;
                                 if ((e = e.next) == null) {
-                                    if ((val = mappingFunction.apply(key)) != null) {
+                                    if (atMaxSize())
+                                        rejected = true;
+                                    else if ((val = mappingFunction.apply(key)) != null) {
                                         if (pred.next != null)
                                             throw new IllegalStateException("Recursive update");
                                         added = true;
@@ -2638,6 +2783,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 else
                                     val = pv;
                             }
+                            else if (atMaxSize())
+                                rejected = true;
                             else if ((val = mappingFunction.apply(key)) != null) {
                                 added = true;
                                 t.putTreeVal(h, key, val, dl);
@@ -2657,11 +2804,15 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                         if (delta != 0)
                             addCount(delta, -1);
                         afterWrite(op, written, expiredFound);
-                        return val;
+                        return rejected ? rejectInsert(key, null) : val;
                     }
                     break;
                 }
             }
+        }
+        if (rejected) {                     // empty bin, map full
+            afterWrite(op, null, 0);
+            return rejectInsert(key, null);
         }
         if (val != null)
             addCount(1L, binCount);
@@ -2826,6 +2977,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         Node<K,V> written = null;
         int expiredFound = 0;
         V val = null;
+        V refused = null;                  // a new value not stored: the map was full
         int delta = 0;
         int binCount = 0;
         for (Node<K,V>[] tab = table;;) {
@@ -2840,10 +2992,16 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                         Node<K,V> node = null;
                         try {
                             if ((val = remappingFunction.apply(key, null)) != null) {
-                                delta = 1;
-                                node = newNode(h, key, val, dl);
-                                onWrite(op, INS, null, val);
-                                lockedHook(op);   // before the node becomes visible
+                                if (atMaxSize()) {
+                                    refused = val;
+                                    val = null;
+                                }
+                                else {
+                                    delta = 1;
+                                    node = newNode(h, key, val, dl);
+                                    onWrite(op, INS, null, val);
+                                    lockedHook(op);   // before the node becomes visible
+                                }
                             }
                         } finally {
                             setTabAt(tab, i, node);
@@ -2895,7 +3053,11 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 pred = e;
                                 if ((e = e.next) == null) {
                                     val = remappingFunction.apply(key, null);
-                                    if (val != null) {
+                                    if (val != null && atMaxSize()) {
+                                        refused = val;
+                                        val = null;
+                                    }
+                                    else if (val != null) {
                                         if (pred.next != null)
                                             throw new IllegalStateException("Recursive update");
                                         delta = 1;
@@ -2921,7 +3083,11 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 onExpired(op, pv);
                             }
                             val = remappingFunction.apply(key, exp ? null : pv);
-                            if (val != null) {
+                            if (val != null && p == null && atMaxSize()) {
+                                refused = val;
+                                val = null;
+                            }
+                            else if (val != null) {
                                 if (p != null) {
                                     setDeadline(p, dl);
                                     p.val = val;
@@ -2961,7 +3127,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (delta != 0)
             addCount((long)delta, binCount);
         afterWrite(op, written, expiredFound);
-        return val;
+        return (refused != null) ? rejectInsert(key, refused) : val;
     }
 
     /**
@@ -2995,11 +3161,16 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         V val = null;
         int delta = 0;
         int binCount = 0;
+        boolean rejected = false;          // the map was full (maxSize)
         for (Node<K,V>[] tab = table;;) {
             Node<K,V> f; int n, i, fh;
             if (tab == null || (n = tab.length) == 0)
                 tab = initTable();
             else if ((f = tabAt(tab, i = (n - 1) & h)) == null) {
+                if (atMaxSize()) {
+                    rejected = true;
+                    break;
+                }
                 Node<K,V> x = newNode(h, key, value, dl);
                 if (insertIntoEmptyBin(tab, i, x, op)) {
                     delta = 1;
@@ -3049,10 +3220,14 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 }
                                 pred = e;
                                 if ((e = e.next) == null) {
-                                    delta = 1;
-                                    val = value;
-                                    pred.next = written = newNode(h, key, val, dl);
-                                    onWrite(op, INS, null, val);
+                                    if (atMaxSize())
+                                        rejected = true;
+                                    else {
+                                        delta = 1;
+                                        val = value;
+                                        pred.next = written = newNode(h, key, val, dl);
+                                        onWrite(op, INS, null, val);
+                                    }
                                     break;
                                 }
                             }
@@ -3069,9 +3244,11 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                                 expiredFound = 1;
                                 onExpired(op, pv);
                             }
-                            val = (p == null || exp) ? value :
-                                remappingFunction.apply(pv, value);
-                            if (val != null) {
+                            if (p == null && atMaxSize()) {
+                                rejected = true;    // val stays null
+                            }
+                            else if ((val = (p == null || exp) ? value :
+                                      remappingFunction.apply(pv, value)) != null) {
                                 if (p != null) {
                                     setDeadline(p, dl);
                                     p.val = val;
@@ -3110,7 +3287,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         if (delta != 0)
             addCount((long)delta, binCount);
         afterWrite(op, written, expiredFound);
-        return val;
+        return rejected ? rejectInsert(key, value) : val;
     }
 
     // Hashtable legacy methods
@@ -9356,6 +9533,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         = U.objectFieldOffset(CounterCellValue.class, "value");
     private static final long INDEX
         = U.objectFieldOffset(ObservableConcurrentHashMap.class, "index");
+    private static final long REJECTEDINSERTS
+        = U.objectFieldOffset(ObservableConcurrentHashMap.class, "rejectedInserts");
     // TimedNode fields: use only on references typed TimedNode (see TimedNode)
     private static final long NEXTEXPIRY
         = U.objectFieldOffset(TimedNode.class, "nextExpiry");
