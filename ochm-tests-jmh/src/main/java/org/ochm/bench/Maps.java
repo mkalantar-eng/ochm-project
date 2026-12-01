@@ -10,6 +10,8 @@ import java.util.concurrent.ConcurrentMap;
  * <ul>
  *   <li>{@code jdk}     - {@link java.util.concurrent.ConcurrentHashMap} from the running JDK (unmodified)</li>
  *   <li>{@code ochm} - {@link org.ochm.ObservableConcurrentHashMap} (the modified copy)</li>
+  *   <li>{@code ochmTtl} - the same with a default TTL of one hour, so every entry carries a deadline</li>
+  *   <li>{@code ochmCache} - a {@link org.ochm.CacheFactory} cache with that TTL (cached tick for reads)</li>
  *   <li>{@code caffeine} - Caffeine 3.3.1 unbounded cache, {@code asMap()} view (no expiry, no listener)</li>
  *   <li>{@code coherence} - Coherence CE 26.1 {@code LocalCache}, unlimited units, no expiry
  *       ({@link CoherenceMap})</li>
@@ -21,6 +23,21 @@ import java.util.concurrent.ConcurrentMap;
 final class Maps {
     static final String JDK = "jdk";
     static final String OCHM = "ochm";
+    /** ochm with a default TTL of one hour: every entry has a deadline (none expires during a run). */
+    static final String OCHM_TTL = "ochmTtl";
+    /** A CacheFactory cache with the same TTL: reads use the timekeeper's cached tick, not the clock. */
+    static final String OCHM_CACHE = "ochmCache";
+    static final java.time.Duration BENCH_TTL = java.time.Duration.ofHours(1);
+
+    private static org.ochm.CacheFactory factory;
+
+    private static synchronized ConcurrentMap<Integer, Integer> factoryCache(int initialCapacity) {
+        if (factory == null)
+            factory = org.ochm.CacheFactory.create(org.ochm.FactoryConfig.builder().name("bench").build());
+        var name = "bench-" + System.nanoTime();
+        return factory.getCache(name, org.ochm.CacheConfig.<Integer, Integer>builder()
+            .defaultTtl(BENCH_TTL).initialCapacity(initialCapacity).build());
+    }
     static final String CAFFEINE = "caffeine";
     static final String COHERENCE = "coherence";
 
@@ -92,6 +109,8 @@ final class Maps {
         return switch (impl) {
             case JDK -> new java.util.concurrent.ConcurrentHashMap<>();
             case OCHM -> new org.ochm.ObservableConcurrentHashMap<>();
+            case OCHM_TTL -> new org.ochm.ObservableConcurrentHashMap<>(16, BENCH_TTL);
+            case OCHM_CACHE -> factoryCache(16);
             case CAFFEINE -> com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
                                  .<Integer, Integer>build().asMap();
             case COHERENCE -> new CoherenceMap();
@@ -104,6 +123,8 @@ final class Maps {
         return switch (impl) {
             case JDK -> new java.util.concurrent.ConcurrentHashMap<>(initialCapacity);
             case OCHM -> new org.ochm.ObservableConcurrentHashMap<>(initialCapacity);
+            case OCHM_TTL -> new org.ochm.ObservableConcurrentHashMap<>(initialCapacity, BENCH_TTL);
+            case OCHM_CACHE -> factoryCache(initialCapacity);
             case CAFFEINE -> com.github.benmanes.caffeine.cache.Caffeine.newBuilder()
                                  .initialCapacity(initialCapacity).<Integer, Integer>build().asMap();
             case COHERENCE -> new CoherenceMap();
@@ -147,7 +168,8 @@ final class Maps {
         var name = map.getClass().getName();
         boolean ok = switch (impl) {
             case JDK -> name.equals("java.util.concurrent.ConcurrentHashMap");
-            case OCHM -> name.equals("org.ochm.ObservableConcurrentHashMap");
+            case OCHM, OCHM_TTL -> name.equals("org.ochm.ObservableConcurrentHashMap");
+            case OCHM_CACHE -> name.equals("org.ochm.CacheImpl");
             case CAFFEINE -> name.startsWith("com.github.benmanes.caffeine.cache.");
             case COHERENCE -> map instanceof CoherenceMap;
             default -> false;

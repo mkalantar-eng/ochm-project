@@ -1,0 +1,5 @@
+  populated 50,000,000 keys in 2.4 s; live heap 4181 MB (83.6 B/entry)
+  removeChurn t=33s ops=314,087,424 size=50,000,007 liveHeap=7556 MB
+  removeChurn t=67s ops=622,931,968 size=50,000,011 liveHeap=6742 MB
+  removeChurn t=100s ops=930,539,520 size=50,000,014 liveHeap=7265 MB
+RESULT workload=removeChurn variant=ocm:default threads=16 maxHeapGB=38.655 compressedOops=false baseMB=2.121 populateS=2.416 populateMops=20.693 populatedMB=4181.334 bytesPerEntry=83.584 size=50000000 pauses=143 pauseTotalMs=26884 pauseP50Ms=194 pauseP99Ms=214 pauseMaxMs=216 Mops=8.786 size=50000000 liveHeapSamplesMB=[7554.07124,6739.620296,7262.709736] endMB=5550.469 endBytesPerEntry=110.967 maxSampleBytesPerEntry=151.081 rssPeakMB=37869.760

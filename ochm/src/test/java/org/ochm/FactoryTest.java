@@ -90,6 +90,36 @@ class FactoryTest {
     }
 
     @Test
+    void expiryShardsIsValidatedKeptInTheConfigAndLimitsTheShards() throws Exception {
+        for (var bad : new int[] {-1, 3, 6, 16})
+            assertThrows(IllegalArgumentException.class, () -> CacheConfig.builder().expiryShards(bad));
+        var one = CacheConfig.<Integer,Integer>builder().defaultTtl(Duration.ofMinutes(5)).expiryShards(1).build();
+        var four = one.toBuilder().expiryShards(4).build();
+        assertEquals(0, CacheConfig.defaults().expiryShards(), "0 = one per 4 CPUs");
+        assertEquals(1, one.expiryShards());
+        assertNotEquals(one, four, "the shard count is part of the configuration");
+        assertTrue(four.toString().contains("expiryShards=4"), four.toString());
+        var f = manual();
+        var c1 = (ObservableConcurrentHashMap<Integer,Integer>) f.getCache("one", one);
+        var c4 = (ObservableConcurrentHashMap<Integer,Integer>) f.getCache("four", four);
+        assertThrows(IllegalStateException.class, () -> f.getCache("one", four));
+        var ts = new ArrayList<Thread>();
+        for (var t = 0; t < 16; t++) {           // 16 threads: several probes, so several shards
+            var id = t;
+            ts.add(Thread.ofPlatform().start(() -> {
+                for (var i = 0; i < 1_000; i++) {
+                    c1.put(id * 10_000 + i, i);
+                    c4.put(id * 10_000 + i, i);
+                }
+            }));
+        }
+        for (var t : ts) t.join();
+        assertEquals(1, c1.expiryShardsInUse());
+        var used = c4.expiryShardsInUse();
+        assertTrue(used > 1 && used <= 4, "16 writers on 4 shards used " + used);
+    }
+
+    @Test
     void schemesPickTheMostSpecificPattern() {
         var f = manual();
         f.defineScheme("session-*", ttl(Duration.ofMinutes(30)));

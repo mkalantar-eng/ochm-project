@@ -133,6 +133,31 @@ Name the class only to construct a standalone map, or to call the JDK's parallel
 Rule of thumb: **use a factory for application caches**, and especially for read-heavy caches with
 TTLs. Use a standalone map when you need one map and no threads.
 
+### 2.3 OCHM, Caffeine or the JDK map?
+
+Measured on 16 vCPUs with a 36 GB G1 heap and 16 threads
+(`docs/bench-results/2026-12-01-reads-iteration-caffeine/`). *Throughput: HIGHER is better.
+Bytes and pauses: LOWER is better.*
+
+| With a default TTL on every entry | OCHM (factory cache) | Caffeine 3.3.1 (`expireAfterWrite`) |
+|---|---|---|
+| loading 100 M entries, M inserts/s | 19–22 | 6.2 |
+| mixed 90 % reads / 8 % writes / 2 % removes, M ops/s | 17.0 | 11.9 |
+| put+remove pairs, M/s | 9.6 | 3.0 |
+| bytes per entry after loading | 83 | 123 |
+| peak heap per live entry under put+remove churn | 151–166 | **124** |
+| churn at 3 M writes/s with a 30 s TTL: achieved, M/s | 3.0 | 2.7 |
+| p99 GC pause in that churn, ms | 219 | 354 |
+
+**Without TTLs** OCHM is as fast as the JDK map (24.2 against 22.6 M ops/s mixed) and uses the same
+67 B per entry. Single-threaded hits are 0–7 % slower than the JDK map.
+
+| Choose | When |
+|---|---|
+| **OCHM** | per-entry TTLs, change events, many caches in one JVM, heavy writes |
+| **Caffeine** | a maximum size with LRU/LFU eviction (OCHM has none, §8.27); remove-heavy caches where memory held for removed entries matters more than throughput; refresh-after-write and other loading features |
+| **the JDK map** | no TTLs and no events |
+
 ---
 
 ## 3. Expiry
@@ -371,6 +396,7 @@ Cache<String, Quote> c2 = factory.getCache("quotes");           // the same inst
 | `clearEvents(ClearEvents)` | `NONE` | what `clear()` reports |
 | `defaultDelivery(Delivery)` | `SYNC_AFTER_LOCK` | for `addMapListener(l)` / `addKeyListener(l, k)` |
 | `wheelSlots(int)` | 4096 (≈ 18 min per revolution) | a power of two, at least 64 |
+| `expiryShards(int)` | 0 = one per 4 CPUs, at most 8 | 1, 2, 4 or 8; more shards let more threads expire in parallel, each costs 16–34 KB |
 | `drainNodeBudget(int)` | 1024 | index nodes per maintenance run |
 | `drainTimeBudget(Duration)` | 1 ms | time per maintenance run; zero = no limit |
 
@@ -671,9 +697,13 @@ they received.
   above 32 GB. Plus your key and value objects in both cases.
 - **Per map with TTLs:** the expiry index takes 16–34 KB per shard: 16 KB of wheel slots (default
   4096) plus about 280 bytes per intake stripe.
-  - **Shards:** one per 4 CPUs, a power of two, at most 8. Each is created only when a thread first
-    files into it, so a map written by one thread has one.
-  - **Many small TTL caches:** a smaller `wheelSlots` (at least 64) cuts this.
+  - **Shards:** by default one per 4 CPUs, a power of two, at most 8. Each is created only when a
+    thread first files into it, so a map written by one thread has one, but a cache written by many
+    threads ends up with all of them: up to about 270 KB on a machine with 32 or more CPUs.
+  - **Many small TTL caches:** use `CacheConfig.Builder.expiryShards(1)`, and a smaller `wheelSlots`
+    (at least 64). Keep the default for large, write-heavy caches: there the shards double TTL
+    write throughput or better.
+  - Standalone maps always use the default.
 - **Expired entries hold memory until they are removed.** In factory caches that is about a tick.
   In standalone maps it waits for the next write or `expireNow()`.
 - **Removed entries can stay referenced** by the expiry index until their slot comes due, or until a

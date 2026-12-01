@@ -1,0 +1,25 @@
+  churn t=5s inserted=14,926,592 size=14,926,592 ideal=14,926,592
+  churn t=10s inserted=29,890,304 size=29,891,582 ideal=29,890,560
+  churn t=15s inserted=44,937,984 size=44,937,956 ideal=44,937,984
+  churn t=20s inserted=59,939,584 size=59,939,584 ideal=59,939,584
+  churn t=25s inserted=74,941,696 size=74,941,696 ideal=74,941,696
+  churn t=30s inserted=89,405,184 size=89,407,217 ideal=89,374,720
+  churn t=35s inserted=101,855,232 size=87,018,587 ideal=87,277,306
+  churn t=40s inserted=119,316,480 size=90,062,203 ideal=89,461,316
+  churn t=45s inserted=133,995,520 size=89,046,434 ideal=89,305,535
+  churn t=50s inserted=147,940,864 size=87,989,021 ideal=88,740,603
+  churn t=55s inserted=164,537,344 size=89,583,462 ideal=89,724,517
+  churn t=60s inserted=171,895,296 size=82,575,993 ideal=85,924,771
+  churn t=65s inserted=178,316,544 size=77,955,107 ideal=82,278,688
+  churn t=70s inserted=178,599,936 size=60,465,095 ideal=76,523,540
+  churn t=75s inserted=183,560,704 size=49,696,996 ideal=73,406,266
+  churn t=80s inserted=195,498,496 size=47,726,174 ideal=73,294,456
+  churn t=85s inserted=196,350,976 size=33,098,225 ideal=69,284,178
+  churn t=90s inserted=217,555,712 size=46,182,570 ideal=72,502,049
+  churn t=95s inserted=236,737,024 size=58,421,051 ideal=74,639,664
+  churn t=100s inserted=268,551,680 size=89,951,462 ideal=80,413,807
+  churn t=105s inserted=286,048,000 size=102,464,990 ideal=81,580,733
+  churn t=110s inserted=291,881,216 size=96,382,729 ideal=79,465,818
+  churn t=115s inserted=324,699,904 size=128,326,807 ideal=84,563,048
+  churn t=120s inserted=327,782,144 size=118,138,397 ideal=81,813,738
+RESULT workload=churn variant=caffeine:default threads=16 maxHeapGB=38.655 compressedOops=false baseMB=2.121 pauses=68 pauseTotalMs=10779 pauseP50Ms=160 pauseP99Ms=354 pauseMaxMs=354 Mops=2.674 ideal=80228820.418 keptMean/ideal=0.994 keptMax/ideal=1.600 endMB=13443.358 bytesPerIdealEntry=167.536 idleSize=0 idleMB=1111.879 rssPeakMB=30654.676

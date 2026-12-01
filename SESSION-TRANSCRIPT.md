@@ -1397,6 +1397,54 @@ Master committed (ced3002), then branch `timednode-sharded` created. Not committ
 ---
 
 
+## 53. Open items on the branch: reads, Caffeine, shard setting (2026-12-01)
+
+*"go ahead with 1,2 and 3"*: re-measure reads and iteration, compare with Caffeine on the branch, and make the shard count configurable.
+
+**Shard setting.**
+- **API:** `CacheConfig.Builder.expiryShards(n)`: 1, 2, 4 or 8, or 0 for one per 4 CPUs (the default). It is part of config equality and `toString`, and `CacheImpl` passes it to the map.
+- **Test:** `FactoryTest` checks validation, equality and that a 1-shard cache uses one shard under 16 writers. Dropping the wiring fails it (mutation check).
+- **Docs:** manual config table and memory guidance; architecture §8.2.
+
+**Benchmarks.**
+- **New variants:** `ochmTtl` (standalone map, one-hour TTL) and `ochmCache` (factory cache with that TTL) in `ReadBenchmark`; `ochmTtl` in `IterationBenchmark`.
+
+**Read regression found and fixed.**
+- **Symptom:** on the branch, plain hits and misses were 8–10 % slower than master; the JDK control was unchanged.
+- **Cause:** `-XX:+PrintInlining` showed `liveValue` at 48 bytes "failed to inline: too big" at colder call sites (it was 28 on master; `MaxInlineSize` is 35).
+- **Fix:** split into a 26-byte `liveValue` and `timedValue`. Misses recovered; plain hits were still −5 %.
+- **Second regression, from another session's quiet-machine check:** `containsKey` at 1M was 18 % slower than master. A variant with no check ran at JDK speed, so the cost was the dependent load of `instanceof`.
+- **Second fix:** skip the check in a map with no expiry index (33 bytes). This is safe because the index is created before the first `TimedNode` is stored, and never removed.
+- **Final, against master (2 alternating rounds):** plain hits +4 % (1K) and +8 % (1M); `containsKey` +3 to +3.5 %; misses ±2 %.
+- **Tried and dropped:** exact class compares, which were no faster or over the size limit.
+- **Remaining:** factory-cache hits on TTL entries are 10 % slower at 1K (0.9 ns) and within error at 1M.
+
+**Clock reads.**
+- One `System.nanoTime()` costs 22 ns on this VM, so standalone TTL hits run at 26 ops/µs against 103 for factory caches (master the same).
+
+**Iteration.**
+- **No TTL:** 1M entries 1–7 % slower than the JDK map, from 12–20 % on master.
+- **With a TTL:** 45–72 % slower, on master too (per-entry check loop); not tuned.
+
+**Caffeine (36 GB, 16 threads, TTL; mixed re-run on the final code).** Ours compared with Caffeine:
+- loading 19.3–21.8 against 6.2 M/s;
+- mixed 15.5–17.0 against 11.9;
+- put+remove 8.8–9.6 against 3.0;
+- 83 against 123 B per entry;
+- at 3 M/s churn, Caffeine reached 2.7 M/s, kept up to 1.6× the ideal entries (ours 1.01×), with p99 pause 354 against 218 ms;
+- without a TTL: 24.2 against 22.6 (the JDK map) and 17.8 (Caffeine) M ops/s mixed.
+
+Caffeine holds less memory for removed entries (124 against 151–166 B at peak).
+
+**Checks and results.**
+- **Tests:** 133 pass.
+- **Results:** `docs/bench-results/2026-12-01-reads-iteration-caffeine/`.
+- **Coordination:** another session benchmarked the same tree. I paused builds and benchmarks while it ran; it then handed its findings and open items to this session.
+- **Docs:** architecture §5 (read check rules), §15 and §18; manual §2.3 (OCHM, Caffeine or the JDK map).
+
+---
+
+
 ## Appendix: open items at the end of the session
 
 - §50–51 are committed on master (ced3002). §52 is on branch `timednode-sharded`, not committed.

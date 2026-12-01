@@ -22,6 +22,7 @@ public final class CacheConfig<K,V> {
     private final ClearEvents clearEvents;
     private final Delivery defaultDelivery;
     private final int wheelSlots;
+    private final int expiryShards;
     private final int drainNodeBudget;
     private final Duration drainTimeBudget;
 
@@ -31,6 +32,7 @@ public final class CacheConfig<K,V> {
         this.clearEvents = b.clearEvents;
         this.defaultDelivery = b.defaultDelivery;
         this.wheelSlots = b.wheelSlots;
+        this.expiryShards = b.expiryShards;
         this.drainNodeBudget = b.drainNodeBudget;
         this.drainTimeBudget = b.drainTimeBudget;
     }
@@ -55,6 +57,8 @@ public final class CacheConfig<K,V> {
     public Delivery defaultDelivery() { return defaultDelivery; }
     /** The number of expiry wheel slots (a power of two). */
     public int wheelSlots() { return wheelSlots; }
+    /** Expiry index shards, a power of two up to 8; 0 (the default) means one per 4 CPUs. */
+    public int expiryShards() { return expiryShards; }
     /** Index nodes visited per maintenance run (design §9.2). */
     public int drainNodeBudget() { return drainNodeBudget; }
     /** Time per maintenance run; zero means no time limit. */
@@ -68,6 +72,7 @@ public final class CacheConfig<K,V> {
         b.clearEvents = clearEvents;
         b.defaultDelivery = defaultDelivery;
         b.wheelSlots = wheelSlots;
+        b.expiryShards = expiryShards;
         b.drainNodeBudget = drainNodeBudget;
         b.drainTimeBudget = drainTimeBudget;
         return b;
@@ -81,6 +86,7 @@ public final class CacheConfig<K,V> {
             && clearEvents == c.clearEvents
             && defaultDelivery == c.defaultDelivery
             && wheelSlots == c.wheelSlots
+            && expiryShards == c.expiryShards
             && drainNodeBudget == c.drainNodeBudget
             && drainTimeBudget.equals(c.drainTimeBudget);
     }
@@ -88,7 +94,7 @@ public final class CacheConfig<K,V> {
     @Override
     public int hashCode() {
         return Objects.hash(defaultTtl, initialCapacity, clearEvents, defaultDelivery,
-                            wheelSlots, drainNodeBudget, drainTimeBudget);
+                            wheelSlots, expiryShards, drainNodeBudget, drainTimeBudget);
     }
 
     @Override
@@ -96,6 +102,7 @@ public final class CacheConfig<K,V> {
         return "CacheConfig{defaultTtl=" + (defaultTtl.equals(ExpiringMap.EXPIRY_NEVER) ? "never" : defaultTtl)
             + ", initialCapacity=" + initialCapacity + ", clearEvents=" + clearEvents
             + ", defaultDelivery=" + defaultDelivery + ", wheelSlots=" + wheelSlots
+            + ", expiryShards=" + (expiryShards == 0 ? "auto" : expiryShards)
             + ", drainNodeBudget=" + drainNodeBudget + ", drainTimeBudget=" + drainTimeBudget + "}";
     }
 
@@ -106,6 +113,7 @@ public final class CacheConfig<K,V> {
         private ClearEvents clearEvents = ClearEvents.NONE;
         private Delivery defaultDelivery = Delivery.SYNC_AFTER_LOCK;
         private int wheelSlots = ObservableConcurrentHashMap.WHEEL_SLOTS;
+        private int expiryShards = 0;
         private int drainNodeBudget = ObservableConcurrentHashMap.DRAIN_NODE_BUDGET;
         private Duration drainTimeBudget = Duration.ofNanos(ObservableConcurrentHashMap.DRAIN_TIME_BUDGET);
 
@@ -148,6 +156,22 @@ public final class CacheConfig<K,V> {
             if (n < 64 || Integer.bitCount(n) != 1)
                 throw new IllegalArgumentException("wheelSlots must be a power of two >= 64: " + n);
             this.wheelSlots = n;
+            return this;
+        }
+
+        /**
+         * Expiry index shards: 1, 2, 4 or 8, or 0 (the default) for one per 4 CPUs,
+         * at most 8 (design §8.2). Each shard is drained by the threads writing
+         * into it, so more shards let more threads file and expire TTL entries in
+         * parallel. Each also costs 16-34 KB once a thread writes into it (with the
+         * default {@link #wheelSlots}), so for many small TTL caches 1 is cheaper.
+         */
+        public Builder<K,V> expiryShards(int n) {
+            if (n < 0 || n > ObservableConcurrentHashMap.MAX_EXPIRY_SHARDS || (n != 0 && Integer.bitCount(n) != 1))
+                throw new IllegalArgumentException(
+                    "expiryShards must be 0 (auto) or a power of two <= "
+                    + ObservableConcurrentHashMap.MAX_EXPIRY_SHARDS + ": " + n);
+            this.expiryShards = n;
             return this;
         }
 

@@ -1,0 +1,13 @@
+  populated 100,000,000 keys in 3.1 s; live heap 6716 MB (67.1 B/entry)
+  mixed t=10s 22.5 Mops/s size=95,971,594 heapUsed=7847 MB
+  mixed t=20s 17.3 Mops/s size=93,426,707 heapUsed=7959 MB
+  mixed t=30s 22.5 Mops/s size=90,723,616 heapUsed=7816 MB
+  mixed t=40s 22.4 Mops/s size=88,573,042 heapUsed=8361 MB
+  mixed t=50s 22.8 Mops/s size=86,829,700 heapUsed=8840 MB
+  mixed t=60s 23.0 Mops/s size=85,431,418 heapUsed=9303 MB
+  mixed t=70s 23.3 Mops/s size=84,304,322 heapUsed=9701 MB
+  mixed t=80s 23.7 Mops/s size=83,390,958 heapUsed=10082 MB
+  mixed t=90s 24.3 Mops/s size=82,662,149 heapUsed=10503 MB
+  mixed t=100s 23.8 Mops/s size=82,095,652 heapUsed=10743 MB
+  mixed t=110s 23.3 Mops/s size=81,659,609 heapUsed=12086 MB
+RESULT workload=mixed variant=jdk:none threads=16 maxHeapGB=38.655 compressedOops=false baseMB=2.121 populateS=3.122 populateMops=32.031 populatedMB=6715.760 bytesPerEntry=67.136 size=100000000 pauses=36 pauseTotalMs=13734 pauseP50Ms=391 pauseP99Ms=444 pauseMaxMs=444 Mops=22.600 size=81326030 endMB=6676.319 endBytesPerEntry=82.067 rssPeakMB=21573.532

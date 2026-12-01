@@ -26,7 +26,7 @@ import org.openjdk.jmh.annotations.Threads;
 @Threads(1)
 public class IterationBenchmark {
 
-    @Param({Maps.JDK, Maps.OCHM})
+    @Param({Maps.JDK, Maps.OCHM, Maps.OCHM_TTL})
     public String impl;
 
     @Param({"1000", "1000000"})
@@ -45,7 +45,9 @@ public class IterationBenchmark {
             jdkMap = new java.util.concurrent.ConcurrentHashMap<>();
             map = jdkMap;
         } else {
-            ochmMap = new org.ochm.ObservableConcurrentHashMap<>();
+            ochmMap = Maps.OCHM_TTL.equals(impl)
+                    ? new org.ochm.ObservableConcurrentHashMap<>(16, Maps.BENCH_TTL)
+                    : new org.ochm.ObservableConcurrentHashMap<>();
             map = ochmMap;
         }
         Maps.checkImpl(map, impl);

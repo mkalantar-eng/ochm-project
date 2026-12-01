@@ -1200,11 +1200,28 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * before the deadline (writers store the deadline first), and reads
      * the clock only for entries that have a deadline. A read racing with
      * a write to the same key may return the value being replaced.
+     *
+     * Kept under 35 bytes of bytecode (HotSpot's MaxInlineSize), so that
+     * it is inlined even at call sites the JIT does not consider hot, such
+     * as the walk along a collision chain: at 48 bytes it was not, and plain
+     * reads and misses were 8-9 % slower. The timed part is a separate
+     * method for that reason.
+     *
+     * A map that never had a TTL (no index) skips even the type check: at
+     * 1M entries, where every lookup waits on cache misses, that check made
+     * containsKey 15-20 % slower than the JDK map. Skipping it is safe: the
+     * index is created before the first TimedNode is stored (newWriteOp,
+     * readObject) and never removed, and both index and the node links are
+     * volatile, so a reader that sees a TimedNode also sees the index.
      */
     private V liveValue(Node<K,V> p) {
         V v = p.val;                // acquire
-        if (!(p instanceof TimedNode<K,V> t))
-            return v;               // a plain node never expires: no clock read
+        return (index == null || !(p instanceof TimedNode)) ? v
+            : timedValue((TimedNode<K,V>)p, v);
+    }
+
+    /** liveValue for a node that may have a deadline: v, or null if expired. */
+    private V timedValue(TimedNode<K,V> t, V v) {
         int d = t.deadline;         // plain; at least as new as v
         return (d == 0 || !expiredOnRead(d)) ? v : null;
     }

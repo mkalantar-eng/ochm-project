@@ -22,7 +22,7 @@ import org.openjdk.jmh.annotations.Threads;
 @State(Scope.Benchmark)
 public class ReadBenchmark {
 
-    @Param({Maps.JDK, Maps.OCHM, Maps.CAFFEINE, Maps.COHERENCE})
+    @Param({Maps.JDK, Maps.OCHM, Maps.OCHM_TTL, Maps.OCHM_CACHE, Maps.CAFFEINE, Maps.COHERENCE})
     public String impl;
 
     @Param({"1000", "1000000"})

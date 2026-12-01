@@ -415,6 +415,15 @@ Object sizes measured on JDK 25.0.5. *Bytes, LOWER is better.*
   - readers load `val` (volatile) **then** `deadline` (plain).
 
   A reader of a plain `Node` reads no deadline and no clock at all (`liveValue`).
+- **The read check is kept small and skippable** (measured 2026-12-01).
+  - **Small enough to inline:** `liveValue` stays under HotSpot's 35-byte `MaxInlineSize`, with the
+    timed part in `timedValue`. At 48 bytes it was not inlined at colder call sites, such as chain
+    walks, and plain reads were 8–10 % slower.
+  - **Skipped without TTLs:** in a map without an expiry index, even the `instanceof TimedNode`
+    test is skipped. At 1M entries that test alone made `containsKey` 18 % slower.
+  - **Why skipping is safe:** the index is created before the first `TimedNode` is stored, and it
+    is never removed. The index field and the node links are volatile, so a reader that sees a
+    `TimedNode` also sees the index. Traversals already used the same rule (`readTick`).
 - **`TreeNode` extends `TimedNode`.** Tree bins are rare, so their nodes are always timed-capable and
   never need replacing. `ForwardingNode`, `TreeBin` and `ReservationNode` are plain.
 - **Giving a plain entry a TTL replaces its node** (`store()`, under the bin lock). This happens with
@@ -645,6 +654,10 @@ due:     DueBatch stack   due nodes handed off for removal; any thread may pop o
   - **How many:** one shard per 4 CPUs, a power of two; so 1 on up to 7 CPUs (the original layout),
     and 4 on 16 CPUs.
   - **Created on first use:** a map written by one thread has one shard.
+  - **Configurable per cache:** `CacheConfig.Builder.expiryShards(n)` (1, 2, 4 or 8; 0 = the
+    default). Each shard costs 16–34 KB, so a cache written by many threads on a large machine can
+    take about 270 KB for its index. Many small TTL caches should use 1. Standalone maps use the
+    default, as they use the default `wheelSlots`.
 - **Which shard.** A writer files into the shard chosen by its thread probe (high bits; the low
   bits pick the stripe), and drains that shard first. So different writers file and drain in
   parallel instead of all waiting for one drainer.
@@ -1487,6 +1500,24 @@ When writes stop, only the factory cache empties itself.
 | TTL: put+remove pairs, M/s (standalone / factory cache) | 3.9 / 4.8 | **9.3 / 9.7** |
 | TTL: mixed workload, churn, memory per entry | | unchanged |
 
+**Reads, iteration and Caffeine on the branch** (2026-12-01;
+`docs/bench-results/2026-12-01-reads-iteration-caffeine/`).
+- **Two read regressions, found and fixed.**
+  - **Not inlined:** the type check made `liveValue` 48 bytes of bytecode, over HotSpot's 35-byte
+    `MaxInlineSize`, so the JIT no longer inlined it at colder call sites. Plain hits and misses
+    were 8–10 % slower than on master. The timed part is now a separate method.
+  - **Type check at 1M:** with every lookup waiting on cache misses, the extra dependent load of
+    `instanceof` made `containsKey` 18 % slower. A map without an expiry index now skips the
+    check: no `TimedNode` can exist before the index does.
+  - **Final:** plain reads are 3–8 % faster than master. Factory-cache hits on TTL entries are 10 %
+    slower at 1K (0.9 ns) and within error at 1M.
+- **Against Caffeine (36 GB, 16 threads, TTL):**
+  - 2.8–3.5× its loading rate, 1.3–1.4× its mixed throughput and 3× its put+remove rate;
+  - 83 against 123 B per entry after loading;
+  - in churn at 3 M/s, Caffeine reached 2.7 M/s and kept up to 1.6× the ideal number of entries,
+    against 1.01× for ours.
+  - Caffeine holds less memory for removed entries: 124 against 151–166 B per live entry at peak.
+
 
 ---
 
@@ -1568,7 +1599,7 @@ Made later, from measurements or tests:
 | a listener `Error` is rethrown only after the operation is complete | §10.1 |
 | per-thread delivery state holds only JDK types | §10.5 |
 | `TimedNode` only for entries with a TTL; plain entries are JDK-sized | §5 |
-| the expiry index in shards (one per 4 CPUs), each drained by its own writers | §8.2, §9.1 |
+| the expiry index in shards (one per 4 CPUs by default; `CacheConfig.expiryShards`), each drained by its own writers | §8.2, §9.1 |
 | a thread inside a drain never waits for another drain | §9.1 |
 
 ---
@@ -1588,10 +1619,12 @@ Made later, from measurements or tests:
 | Measurements not yet made | the cached tick against `nanoTime` in isolation; the crossover between modes B and D (estimated at ~1 µs) |
 
 Measured gaps that remain:
-- single-threaded reads were 3–12 % slower than the JDK map (measured before `TimedNode`; not
-  re-measured: a read of a plain entry now does a type check instead of a field read);
-- iteration over 1 M entries was 9–13 % slower, from the larger nodes (before `TimedNode`; plain
-  entries are now JDK-sized, not re-measured);
+- single-threaded plain hits are 0–7 % slower than the JDK map (2026-12-01). Hits on TTL entries in
+  factory caches are 10 % slower than on master at 1K (0.9 ns: the `instanceof TimedNode` check);
+- a hit on a TTL entry of a **standalone** map reads the clock (22 ns on the test VM, against a 7 ns
+  lookup); factory caches read the cached tick instead;
+- iteration over 1 M plain entries is 1–7 % slower; over TTL entries 45–72 % slower (per-entry
+  check loop, not tuned);
 - TTL writes are about half as fast as plain writes on 16 threads (clock read, larger node, a
   `WriteOp` per write, the drains): the next optimization would avoid the `WriteOp` allocation;
 - memory held for removed TTL entries: up to about 1.8× the live entries (§9.4);

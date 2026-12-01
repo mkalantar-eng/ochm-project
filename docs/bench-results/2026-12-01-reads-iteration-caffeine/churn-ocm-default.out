@@ -1,0 +1,24 @@
+  churn t=5s inserted=14,961,152 size=14,961,152 ideal=14,961,152
+  churn t=10s inserted=29,967,616 size=29,967,616 ideal=29,967,616
+  churn t=15s inserted=44,970,240 size=44,970,240 ideal=44,970,240
+  churn t=20s inserted=59,973,888 size=59,972,389 ideal=59,973,888
+  churn t=25s inserted=74,977,280 size=74,977,307 ideal=74,977,280
+  churn t=30s inserted=89,980,928 size=89,979,964 ideal=89,944,403
+  churn t=35s inserted=104,983,808 size=90,356,520 ideal=89,951,689
+  churn t=40s inserted=119,658,496 size=90,517,235 ideal=89,683,447
+  churn t=45s inserted=135,027,968 size=90,603,553 ideal=89,963,336
+  churn t=50s inserted=150,030,080 size=90,305,918 ideal=89,965,898
+  churn t=55s inserted=165,024,256 size=90,698,970 ideal=89,964,371
+  churn t=60s inserted=180,035,840 size=90,515,629 ideal=89,971,813
+  churn t=65s inserted=195,038,208 size=90,217,159 ideal=89,973,982
+  churn t=70s inserted=210,040,064 size=90,723,279 ideal=89,975,675
+  churn t=75s inserted=225,043,200 size=90,425,600 ideal=89,977,397
+  churn t=80s inserted=240,045,568 size=90,127,049 ideal=89,978,829
+  churn t=85s inserted=255,032,064 size=91,048,777 ideal=89,974,605
+  churn t=90s inserted=270,050,048 size=90,335,361 ideal=89,981,231
+  churn t=95s inserted=285,051,648 size=90,082,115 ideal=89,981,999
+  churn t=100s inserted=300,054,016 size=90,542,848 ideal=89,982,970
+  churn t=105s inserted=315,056,640 size=90,244,454 ideal=89,983,893
+  churn t=110s inserted=330,059,008 size=90,751,704 ideal=89,984,611
+  churn t=115s inserted=345,060,352 size=90,670,097 ideal=89,985,024
+RESULT workload=churn variant=ocm:default threads=16 maxHeapGB=38.655 compressedOops=false baseMB=2.121 pauses=47 pauseTotalMs=6651 pauseP50Ms=164 pauseP99Ms=218 pauseMaxMs=218 Mops=2.999 ideal=89975402.556 keptMean/ideal=1.006 keptMax/ideal=1.012 endMB=7598.443 bytesPerIdealEntry=84.427 idleSize=90048749 idleMB=7598.459 rssPeakMB=16177.316
