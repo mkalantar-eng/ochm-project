@@ -168,10 +168,11 @@ public interface ExpiringMap<K,V> extends ObservableMap<K,V> {
      * absent, and listeners get {@link MapListener#rejectItem} with cause
      * {@link MapEvent.Cause#MAP_FULL}. Nothing is evicted. Approximate
      * under concurrent inserts: the map can go over by a few entries per
-     * writing thread.
+     * writing thread. The default (for implementations without a
+     * limit) returns 0.
      */
-    long maxSize();
+    default long maxSize() { return 0L; }
 
-    /** Inserts dropped because the map was at its maximum size. */
-    long rejectedInsertCount();
+    /** Inserts dropped because the map was at its maximum size; the default returns 0. */
+    default long rejectedInsertCount() { return 0L; }
 }

@@ -30,11 +30,22 @@ final class Maps {
     static final java.time.Duration BENCH_TTL = java.time.Duration.ofHours(1);
 
     private static org.ochm.CacheFactory factory;
+    /** The cache handed out last; destroyed when the next one is made (benchmarks use one at a time). */
+    private static String lastCacheName;
+    private static long cacheSeq;
 
+    /**
+     * A fresh factory cache. The previous one is destroyed first: PopulateBenchmark makes a map
+     * per invocation, and caches left in the factory would pile up on the heap and stay on the
+     * timekeeper's work list for the rest of the fork.
+     */
     private static synchronized ConcurrentMap<Integer, Integer> factoryCache(int initialCapacity) {
         if (factory == null)
             factory = org.ochm.CacheFactory.create(org.ochm.FactoryConfig.builder().name("bench").build());
-        var name = "bench-" + System.nanoTime();
+        if (lastCacheName != null)
+            factory.destroyCacheNow(lastCacheName);
+        var name = "bench-" + (++cacheSeq);
+        lastCacheName = name;
         return factory.getCache(name, org.ochm.CacheConfig.<Integer, Integer>builder()
             .defaultTtl(BENCH_TTL).initialCapacity(initialCapacity).build());
     }

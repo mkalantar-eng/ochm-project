@@ -1533,17 +1533,94 @@ Committed on request (*"yes"*), with this transcript.
 
 ---
 
-## Appendix: state and open items (updated 2026-12-05, §56)
+## 57. Code review of the branch, and nine fixes (2026-12-05)
+
+*"code-review high"* (the whole branch against `origin/HEAD`), then *"fix these 9 issues"*.
+
+The review found nine issues. All nine are fixed, with a regression test for the first three;
+the tests of 1 and 2 were checked to fail with the fix undone.
+
+1. **Compaction stopped after mass removals** (important). The per-shard growth condition
+   (`indexed - sweptAt > slack`) never held again once most entries were removed after a sweep:
+   removed nodes stay counted, so the dead nodes, with keys and values, stayed until their
+   deadlines (1 h in the test). Fix: a shard that alone holds more than `2 × size + slack` nodes
+   always sweeps (more than half of them must be garbage). With one shard this is the old rule.
+   Architecture §9.4.
+2. **Under-lock listeners read the old value** when a plain head node became a `TimedNode`
+   (`store()` fired the events before publishing the copy). Fix: the value is stored in the old
+   head first. Architecture §5.
+3. **`keySet(v).add` returned true for a key dropped by `maxSize`.** Fix: `addIfAbsent` and a
+   `putVal` variant that reports the rejection; `entrySet().add` got the same treatment when the
+   docs were updated. Architecture §10.9, manual 8.27a.
+4. **The timekeeper could spin** on a drain that kept failing (`more = true` skipped the park).
+   Fix: a failed drain sets `workLeft` and is retried after the usual park.
+5. **An `Error` from maintenance hid the write's own result:** the write's own listener `Error`
+   was lost, and a dropped insert was neither counted nor reported. Fix: `afterTimedWrite` combines
+   both (in a local: the op may be the shared one), and `afterRejectedWrite` always runs both the
+   maintenance and `rejectInsert`.
+6. **`ExpiringMap.maxSize()` / `rejectedInsertCount()` were abstract**, breaking other
+   implementations. Now `default` methods returning 0.
+7. **Existing `rejectItem` handlers treated `MAP_FULL` as an event gap** (`PriceFeedPublisher`,
+   `EventShadow`). They now check `isMapFull()`; manual §6.6 and best practices updated.
+8. **`ListenerSupport.first` could grow a shared `Error`'s suppressed list without bound.** Now at
+   most 8, never the same instance twice.
+9. **Benchmark factory caches were never destroyed** (`Maps.factoryCache`; `PopulateBenchmark`
+   makes one per invocation). The previous one is now destroyed when the next is made.
+
+Tests after the fixes: 129 unit (3 new), 19 samples, 4 stress: all pass.
+
+---
+
+## 58. Stress campaign: no library bug found (2026-12-05)
+
+*"do a comprehensive stress test to find any hidden bug/memory leak/concurrency/race condition"*
+
+**New stress tests** (`ochm-tests-stress`, now 12):
+- `StressTest`: the model check takes a key layout and a shard count. New variants: colliding keys
+  (8 bins, large tree bins split and untreeified by resizes) and 8 expiry shards with the timekeeper.
+- `ExtendedStressTest` (6): maximum size (exact entry peak through an under-lock counter; every
+  rejection reported once in all three modes; no other event for a dropped insert); listener
+  `Error`s in all three modes with `clear()` racing; re-entrant listeners and compute functions on
+  two caches with `expireNow`, `nextExpiryDelay` and iteration (thread dump on a hang); live heap
+  under long churn with caches created and destroyed; serialization, iteration, `equals` and
+  `hashCode` racing writers; caches destroyed while written.
+
+**Runs** (16 CPUs):
+- 60 s per test: model checks 785 M, 780 M, 770 M and 24 M checked operations; remove churn
+  1.16 billion put+remove (index peak 33 k, bound 113 k); `clear()` race 516 M operations and 22.7 k
+  clears; listener `Error`s 616 M operations and 7.6 M `Error`s rethrown to writers; re-entrancy
+  869 M operations, no deadlock; live heap flat at 75–222 MB over 60 one-second samples with 16 k
+  caches made and destroyed; 1,237 serialized copies, all valid; 12 k caches destroyed while written.
+- 30 s per test with 256-slot event queues: all pass, 14 M async events rejected and every one
+  reported through `rejectItem`.
+
+**Two failures, both in the new tests:**
+- The maximum-size test first read the striped counter in a spin loop and saw 4,103 for a limit of
+  4,000. That sum is no snapshot (it can see an insert and miss an earlier removal). The exact
+  count peaked at 4,013 with 16 writers, within "a few per writing thread"; the test now allows 8.
+- The memory test's index check after one `expireNow()`: shards are drained in turn, and an early
+  shard compacts against the live count of the whole map, which still includes entries the later
+  shards are about to expire. A second pass empties the index; not a leak.
+
+Docs: architecture §5, §9.4, §10.1, §10.9, §16; developer manual §6.6, best practices, 8.27a,
+8.35; README. Committed and pushed on request (*"update session script and other docs and commit
+then push"*), with this transcript.
+
+---
+
+## Appendix: state and open items (updated 2026-12-05, §58)
 
 **Repository state:**
-- History is linear. `timednode-sharded` (§52–53) and `max-size` (§54) were fast-forwarded into `master`, which is at `ba987ae`:
+- History is linear on `master`:
   - `79b0857` `TimedNode` and the sharded expiry index (§52);
   - `4afc32e` read-path fixes, `expiryShards`, Caffeine comparison (§53);
-  - `ba987ae` maximum size that rejects instead of evicting (§54).
-- Remote `cpsremote` has `master`, `timednode-sharded` and `max-size` up to date.
+  - `ba987ae` maximum size that rejects instead of evicting (§54);
+  - `4d6513f`, `c64db9c` shared `WriteOp`, iteration cost accepted (§55–56);
+  - the review fixes and the stress campaign (§57–58), the commit that adds this appendix.
+- Remote `cpsremote`: `master` pushed with §57–58.
 - Remote `origin` (GitHub): the last fetched `origin/master` is `8c98bcf` (§48). §49 onward is not on `origin` as far as the local refs show; pushing from the 16-CPU VM failed for lack of GitHub credentials.
 - The local branch `backup/before-session-log-removal` (§45) no longer exists.
-- Tests: 149 pass (126 unit, 19 samples, 4 stress), §55.
+- Tests: 160 pass (129 unit, 19 samples, 12 stress), §57–58. The 12 stress tests also passed at 60 s each (about 10 billion checked operations) and at 30 s each with 256-slot event queues (§58).
 
 **Decisions taken since the previous appendix:**
 - `TimedNode` (item c of §45): done (§52), together with several filing threads (sharded index).
@@ -1551,6 +1628,8 @@ Committed on request (*"yes"*), with this transcript.
 - Maximum size: rejects silently with `rejectItem(MAP_FULL)`, approximate limit (§54).
 
 **Known gaps:**
+- One `expireNow()` on a map with several expiry shards can leave garbage in the shards drained first (they compact against the whole map's live count); the next drain removes it (§58).
+- The maximum size can be exceeded by a few entries per writing thread: 13 over 4,000 with 16 writers (§58), as documented.
 - Memory held for removed TTL entries: up to 151–166 B per live entry at peak, against Caffeine's 124 B (§51, §53). The fix that was measured costs 13–15 % throughput and was rejected.
 - Factory-cache hits on TTL entries: about 10 % (0.9 ns) slower than before `TimedNode` at 1K entries; within error at 1M (§53).
 - Iteration over maps with TTL entries: 7–26 % slower than the JDK map at 1M (larger node, per-entry check); `reduceValuesSequential` at 1K 1.25–1.5×, accepted: it is the per-entry expiry check (§56). (Was 45–72 %, caused by `WriteOp` garbage between nodes, §55.)

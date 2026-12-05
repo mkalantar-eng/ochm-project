@@ -434,7 +434,10 @@ Object sizes measured on JDK 25.0.5. *Bytes, LOWER is better.*
     read racing a write. It never sees the entry twice or not at all.
   - **Replacing the head:** the head is the bin's lock, and another thread can lock the new head as
     soon as it is published. So the under-lock events (§10.4) fire first, and every caller records
-    its events before calling `store()`.
+    its events before calling `store()`. The new value is first stored in the old head itself, so
+    an under-lock listener that reads the map sees the new value, as it does for every other write
+    (review, 2026-12-05). The old node has no deadline, so a reader that gets the value from it only
+    misses the TTL for that instant.
   - **No way back:** a `TimedNode` whose TTL is removed keeps its class, with deadline 0.
 - **Copies keep their class.** `transfer`, `untreeify` and `readObject` create a `TimedNode` for an
   entry with a deadline and a plain `Node` otherwise (`copyOf`, `newNode`); treeify and tree
@@ -915,10 +918,18 @@ the slot is put back), and the status stays `REQUIRED`.
 **Decision.**
 - **Count.** The drainer counts the nodes in the wheel (`indexed`). Only the drainer updates the
   count, so writers pay nothing.
-- **Sweep.** When the index, counted over all shards, holds more than `2 × size` plus
-  `max(slots, 4096)` for each shard in use, and this shard has grown by that slack since its own last sweep, a **sweep**
-  starts. The second condition stops a shard with little garbage from sweeping again and again
-  while the garbage sits in another shard. The sweep walks every slot,
+- **Sweep.** A **sweep** starts in a shard in either of two cases:
+  - the shard alone holds more than `2 × size + max(slots, 4096)` nodes. At most `size` of them
+    can be live, so more than half are garbage;
+  - or the index, counted over all shards, holds more than `2 × size` plus `max(slots, 4096)` for
+    each shard in use, and this shard has grown by that slack since its own last sweep.
+
+  The growth condition stops a shard with little garbage from sweeping again and again while the
+  garbage sits in another shard. Alone it was not enough (review, 2026-12-05): removed nodes stay
+  counted in the index, so after a sweep at a high level a shard never grew past it again once most
+  entries were removed, and the dead nodes, with their keys and values, stayed until their
+  deadlines. The first case catches that, and with one shard it is the original single-wheel rule.
+  The sweep walks every slot,
   one budgeted step per drain, and unlinks a node when:
   - the node has no deadline;
   - its key is absent;
@@ -1035,6 +1046,15 @@ public interface MapListener<K,V> {                  // every method defaults to
     The other listeners still get the event, and the map completes the write's bookkeeping:
     indexing, counting and removal. Only then is the `Error` rethrown to the thread that made the
     change. On the timekeeper and event threads it is logged.
+  - A write's maintenance can expire other keys and so run their listeners. An `Error` from those
+    is added to the write's own (as suppressed) and rethrown at the same point; neither hides the
+    other. A write dropped by the maximum size is still counted and reported through `rejectItem`
+    when its maintenance throws.
+  - At most 8 failures are added to one `Error` as suppressed, and the same instance never twice:
+    a listener that throws one shared `Error` instance must not grow its suppressed list with
+    every write.
+  - When a timekeeper drain fails, the next pass retries it, but only after the usual park, so a
+    failure that keeps recurring cannot make the timekeeper spin.
   - Before 2026-11-30 an `Error` escaped at once. That left entries never indexed for expiry (so
     never removed), counts wrong, and, during `clear()` or an expiry drain, entries that were
     never removed.
@@ -1249,8 +1269,10 @@ writes that would add an entry and tells listeners through `rejectItem`.
 - A TTL cache churning at a 1M limit handles about 95 M puts/s, most of them dropped; expired
   entries free their slots.
 
-**Caveat.** `keySet(v).add` and `entrySet().add` report "added" when `put` returns null, so they
-return true for a dropped key.
+**Set views.** `keySet(v).add` and `entrySet().add` return false for a dropped key (an internal
+`putVal` variant reports the rejection; until 2026-12-05 they returned true, because `put` returns
+null either way). `put`, `putIfAbsent`, `computeIfAbsent` and `merge` still return null for a
+dropped key, as documented.
 
 ---
 
@@ -1613,16 +1635,16 @@ When writes stop, only the factory cache empties itself.
 
 | Suite | Tests | What it checks |
 |---|---|---|
-| `ExpiryTest` | 35 | with a manual ticker: rounding, every TTL argument, every write path on expired entries, views and bulk operations, budgets, re-filing, long TTLs, resizes and tree bins, serialization, drains inside a compute, the untimed→timed race, shared expiry, compaction, reads inside compute functions and `nextExpiryDelay` inside one never deadlocking, writes in one tick with different TTLs keeping their own deadlines (shared `WriteOp`) |
+| `ExpiryTest` | 36 | with a manual ticker: rounding, every TTL argument, every write path on expired entries, views and bulk operations, budgets, re-filing, long TTLs, resizes and tree bins, serialization, drains inside a compute, the untimed→timed race, shared expiry, compaction (also after most entries were removed following a sweep), reads inside compute functions and `nextExpiryDelay` inside one never deadlocking, writes in one tick with different TTLs keeping their own deadlines (shared `WriteOp`) |
 | `EventTest` | 20 | what each operation reports; lite and per-key registrations; flattening; a multi-threaded mode-A replay against a model; listener `Error`s on writes, expiry drains and `clear()` leaving the map consistent |
 | `FactoryTest` | 23 | registry, schemes, conflicts, destroy and close, one thread for many caches, cached tick against the real clock, fallback, `MANUAL` and `OFF`, timely expiry by the real thread, identity in the timekeeper's work list, destroyed caches kept off it (also while a destroy races the first TTL write), an entry reported gone by `setTtl`/`getTtl` staying gone for reads on the cached tick |
 | `AsyncEventTest` | 15 | mode D: queue order with wrap-around, rejection and `rejectItem`, per-key order across modes A, B and D, destroy and flush, thread lifecycle, a multi-threaded replay |
 | `ClassLoaderReleaseTest` | 1 | a long-lived thread that delivered a `SYNC_AFTER_LOCK` event does not keep an undeployed application's class loader reachable |
-| `TimedNodeTest` | 7 | plain and timed node classes; a plain entry replaced by a `TimedNode` at the head, middle and tail of its chain by every write that can add a TTL (value, neighbours, events, expiry); readers and iterators while nodes are replaced (never missing or doubling a key); resize and tree bins keeping the classes apart; serialization; per-key event order under contention while heads are replaced |
-| `MaxSizeTest` | 15 | maximum size: every inserting operation dropped when full, updates and removals not; `computeIfAbsent` not calling its function; expired entries never blocking their key and freeing slots; rejected writes still running maintenance; chain and tree bins; `rejectItem` in every mode on the writer, key listeners, lite; listener writes and failures in `rejectItem`; 16 writers, each insert inserted or rejected exactly once; a TTL cache full under real time; the sampled size seeded by `setMaxSize` and deserialization; serialization |
+| `TimedNodeTest` | 8 | plain and timed node classes; an under-lock listener reading the new value while a plain head becomes timed; a plain entry replaced by a `TimedNode` at the head, middle and tail of its chain by every write that can add a TTL (value, neighbours, events, expiry); readers and iterators while nodes are replaced (never missing or doubling a key); resize and tree bins keeping the classes apart; serialization; per-key event order under contention while heads are replaced |
+| `MaxSizeTest` | 16 | maximum size: `keySet(v).add` and `entrySet().add` returning false for a dropped key; every inserting operation dropped when full, updates and removals not; `computeIfAbsent` not calling its function; expired entries never blocking their key and freeing slots; rejected writes still running maintenance; chain and tree bins; `rejectItem` in every mode on the writer, key listeners, lite; listener writes and failures in `rejectItem`; 16 writers, each insert inserted or rejected exactly once; a TTL cache full under real time; the sampled size seeded by `setMaxSize` and deserialization; serialization |
 | `ShardTest` | 6 | 8 writers on 4 shards, every entry expiring exactly once; a shard whose writers stopped still drained; a busy own shard not starving an abandoned one; `expireNow` from listeners inside drains never waiting; drains of two maps calling each other never deadlocking; `nextExpiryDelay` the earliest over all shards |
 | `DifferentialTest` | 3 | 300 K random operations against the JDK map, without TTLs, with a long default TTL, and with mixed never-expiring entries; the results must be identical |
-| `ochm-tests-stress` | 4 | per-thread model checking of 13 operations with random TTLs, with and without a timekeeper; event shadows in every delivery mode must equal the map; `clear()` races; the index and the intake stay bounded under full-speed put+remove |
+| `ochm-tests-stress` | 12 | `StressTest`: per-thread model checking of 13 operations with random TTLs, with and without a timekeeper, with 8 expiry shards, and with colliding keys in tree bins; event shadows in every delivery mode must equal the map; `clear()` races; the index and the intake stay bounded under full-speed put+remove. `ExtendedStressTest`: the maximum size (exact entry peak, each rejection reported once in every mode); listener `Error`s in every mode; listeners and compute functions calling back into two caches (deadlock check, with thread dumps on a hang); a steady live heap under long churn with caches created and destroyed; serialization and iteration racing writers; caches destroyed while written |
 | `ochm-samples` | 19 | six real uses: sessions, rate limiting, deduplication, read-through, a secondary index, a change feed |
 
 **Mutation checks.** Key fixes were undone one at a time to confirm that their test fails:
@@ -1642,9 +1664,14 @@ When writes stop, only the factory cache empties itself.
 - plain copies at resize (§5): the resize test fails;
 - always draining the writer's own shard first (§9.1): the starvation test fails;
 - waiting for a drain from inside a drain (§9.1): two maps' drains deadlock, also with one shard each.
+- the per-shard compaction trigger (§9.4): the test of a sweep after mass removal fails without it;
+- storing the value in the old head before its under-lock events (§5): the listener reads the old value.
 
 **Long runs.** A stress run of 600 s per test passed with about 20 billion operations (4 CPUs). On 16
-CPUs with the sharded index it passed with about 31 billion (2026-11-30).
+CPUs with the sharded index it passed with about 31 billion (2026-11-30). On 2026-12-05 the 12 stress
+tests ran 60 s each on 16 CPUs, about 10 billion checked operations, and again 30 s each with 256-slot
+event queues (14 M async events rejected and every one reported): no failure, and the live heap
+stayed flat over 60 s of churn and 16 k caches created and destroyed.
 
 ---
 

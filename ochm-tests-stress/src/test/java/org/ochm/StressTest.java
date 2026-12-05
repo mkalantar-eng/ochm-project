@@ -105,7 +105,8 @@ class StressTest {
     /** One worker's randomized operations on its own keys, checked against its model. */
     static final class Owner implements Runnable {
         final Cache<Integer, Integer> c;
-        final int base, id;
+        final int id;
+        final java.util.function.IntUnaryOperator keyOf;   // owner-wide index -> key
         final long lag;
         final AtomicBoolean stop;
         final Errors err;
@@ -114,10 +115,14 @@ class StressTest {
         long ops;
         int counter;
 
-        Owner(Cache<Integer, Integer> c, int id, long lag, AtomicBoolean stop, Errors err, long seed) {
-            this.c = c; this.id = id; this.base = 1_000_000 + id * OWNED_KEYS;
+        Owner(Cache<Integer, Integer> c, int id, long lag, AtomicBoolean stop, Errors err, long seed,
+              java.util.function.IntUnaryOperator keyOf) {
+            this.c = c; this.id = id; this.keyOf = keyOf;
             this.lag = lag; this.stop = stop; this.err = err; this.r = new SplittableRandom(seed);
         }
+
+        /** The key of this owner's i-th key (0 <= i < OWNED_KEYS). */
+        int key(int i) { return keyOf.applyAsInt(id * OWNED_KEYS + i); }
 
         int fresh() { return (id << 22) | (++counter & 0x3FFFFF) | 1; }   // never 0, unique per owner
 
@@ -130,7 +135,7 @@ class StressTest {
         }
 
         void step() {
-            var k = base + r.nextInt(OWNED_KEYS);
+            var k = key(r.nextInt(OWNED_KEYS));
             var m = model.get(k);
             var qs = System.nanoTime();
             M after;
@@ -273,35 +278,72 @@ class StressTest {
 
     // ------------------------------------------------------------------ tests
 
+    /**
+     * How a model-checked run lays out its keys and expiry index. Keys are the
+     * owner-wide index j mapped by keyOf (distinct for distinct j, never one of
+     * the shared keys 0..63); shards 0 is the default (one per 4 CPUs).
+     */
+    record Variant(String name, java.util.function.IntUnaryOperator keyOf, int shards) {}
+
+    static final Variant PLAIN = new Variant("plain", j -> 1_000_000 + j, 0);
+
+    /**
+     * Keys whose spread hashes have only 8 distinct low-16-bit patterns: with a
+     * table of up to 65536 bins, every key lands in one of 8 bins, so the
+     * bins become tree bins (Integer is Comparable) holding thousands of
+     * entries, and resizes split and untreeify them. For x = j + 1 < 2^15,
+     * key = (x << 16) | ((x & 0xFFFF) ^ (x & 7)) has spread low bits x & 7.
+     */
+    static final Variant COLLIDING = new Variant("colliding", j -> {
+        int x = j + 1;
+        if (x >= 1 << 15) throw new IllegalArgumentException("too many owner keys for COLLIDING: " + x);
+        return (x << 16) | ((x & 0xFFFF) ^ (x & 7));
+    }, 0);
+
+    /** Eight expiry shards whatever the CPU count: shard hand-offs and cross-shard compaction. */
+    static final Variant EIGHT_SHARDS = new Variant("8 shards", j -> 1_000_000 + j, 8);
+
     @Test
     void modelCheckedWithoutTimekeeper() throws Exception {
-        modelChecked(FactoryConfig.TimekeeperMode.OFF, 0L);
+        modelChecked(FactoryConfig.TimekeeperMode.OFF, 0L, PLAIN);
     }
 
     @Test
     void modelCheckedWithTimekeeper() throws Exception {
         // reads use the cached tick, which may lag under load: 3 s of slack for "certainly gone"
-        modelChecked(FactoryConfig.TimekeeperMode.THREAD, Duration.ofSeconds(3).toNanos());
+        modelChecked(FactoryConfig.TimekeeperMode.THREAD, Duration.ofSeconds(3).toNanos(), PLAIN);
     }
 
-    void modelChecked(FactoryConfig.TimekeeperMode mode, long lag) throws Exception {
+    @Test
+    void modelCheckedWithCollidingKeysInTreeBins() throws Exception {
+        modelChecked(FactoryConfig.TimekeeperMode.OFF, 0L, COLLIDING);
+    }
+
+    @Test
+    void modelCheckedWithEightExpiryShardsAndTimekeeper() throws Exception {
+        modelChecked(FactoryConfig.TimekeeperMode.THREAD, Duration.ofSeconds(3).toNanos(), EIGHT_SHARDS);
+    }
+
+    void modelChecked(FactoryConfig.TimekeeperMode mode, long lag, Variant v) throws Exception {
         var end = System.nanoTime() + Duration.ofSeconds(SECONDS).toNanos();
         var round = 0;
         long totalOps = 0;
         while (System.nanoTime() < end || round == 0) {
             totalOps += modelRound(mode, lag, round++, Math.min(Duration.ofSeconds(4).toNanos(),
-                Math.max(Duration.ofSeconds(1).toNanos(), end - System.nanoTime())));
+                Math.max(Duration.ofSeconds(1).toNanos(), end - System.nanoTime())), v);
         }
-        System.out.printf("modelChecked(%s): %d rounds, %,d checked ops%n", mode, round, totalOps);
+        System.out.printf("modelChecked(%s, %s): %d rounds, %,d checked ops%n", mode, v.name(), round, totalOps);
     }
 
     /** One round on a fresh cache (initial capacity 16, so it resizes while loaded). */
-    long modelRound(FactoryConfig.TimekeeperMode mode, long lag, int round, long nanos) throws Exception {
+    long modelRound(FactoryConfig.TimekeeperMode mode, long lag, int round, long nanos, Variant variant)
+            throws Exception {
         var err = new Errors();
         try (var f = CacheFactory.create(FactoryConfig.builder().name("stress-" + round)
                 .timekeeper(mode).eventQueueCapacity(EVENT_QUEUE).eventThreads(EVENT_THREADS).build())) {
             Cache<Integer, Integer> c = f.getCache("c", CacheConfig.<Integer, Integer>builder()
-                .defaultTtl(Duration.ofNanos(DEFAULT_TTL)).initialCapacity(16).build());
+                .defaultTtl(Duration.ofNanos(DEFAULT_TTL)).initialCapacity(16)
+                .expiryShards(variant.shards()).build());
             var underLock = new EventShadow("underLock", true);
             var async = new EventShadow("async", true);
             var afterLock = new EventShadow("afterLock", false);   // no cross-thread per-key order
@@ -317,7 +359,7 @@ class StressTest {
             for (var i = 0; i < THREADS; i++) {
                 var seed = System.nanoTime() ^ ((long) round << 32) ^ i;
                 Runnable w;
-                if (i < ownerCount) { var o = new Owner(c, i, lag, stop, err, seed); owners.add(o); w = o; }
+                if (i < ownerCount) { var o = new Owner(c, i, lag, stop, err, seed, variant.keyOf()); owners.add(o); w = o; }
                 else w = sharedWriter(c, stop, err, seed, sharedOps);
                 var t = new Thread(w, "stress-" + i);
                 threads.add(t);
@@ -337,7 +379,7 @@ class StressTest {
             // models: only never-expiring entries remain
             for (var o : owners)
                 for (var i = 0; i < OWNED_KEYS; i++) {
-                    var k = o.base + i;
+                    var k = o.key(i);
                     var m = o.model.get(k);
                     Integer expect = (m != null && m.ttl < 0) ? m.v : null;
                     if (!java.util.Objects.equals(expect, actual.get(k)))

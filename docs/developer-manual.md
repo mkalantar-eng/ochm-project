@@ -589,7 +589,9 @@ orders.addMapListener(new MapListener<>() {
 prices.addMapListener(new MapListener<>() {
     @Override public void entryUpdated(MapEvent<String, BigDecimal> e) { sink.priceChanged(e.getKey(), e.getNewValue()); }
     @Override public void entryDeleted(MapEvent<String, BigDecimal> e) { sink.delisted(e.getKey()); }
-    @Override public void rejectItem(MapEvent<String, BigDecimal> e)  { dirty.add(e.getKey()); }   // cheap
+    @Override public void rejectItem(MapEvent<String, BigDecimal> e)  {           // cheap
+        if (!e.isMapFull()) dirty.add(e.getKey());     // MAP_FULL: a dropped insert, not a gap
+    }
 }, false, Delivery.ASYNC);
 
 int resync() {                                  // call periodically
@@ -726,7 +728,9 @@ they received.
 - **Never block in a synchronous listener.** It runs on the writer's thread, and for expiry events
   sometimes on the timekeeper (§4.6).
 - **Implement `rejectItem` for `ASYNC` listeners whose correctness depends on every event**, and
-  repair gaps from the current state (§6.6). Watch `rejectedEvents`.
+  repair gaps from the current state (§6.6). Watch `rejectedEvents`. Check `e.isMapFull()` first:
+  on a map with a maximum size, `rejectItem` also reports dropped inserts, in every mode, and those
+  leave no gap.
 - **Size the event threads for the slowest `ASYNC` listener.** All caches of a factory share the
   event threads and their queues, so one slow listener delays, and can cause rejections for, the
   listeners of other caches whose keys use the same thread (§8.19).
@@ -930,9 +934,10 @@ exist, and `getCache(name, config)` ignores schemes.
 The entries already in it stay until they expire or you remove them. If you need LRU or LFU
 eviction, use a library that provides it (for example Caffeine).
 
-**8.27a A rejected write looks like a successful one to the caller.** `put` returns null either
-way, and `keySet(v).add` and `entrySet().add` return true for a dropped key. Check
-`containsKey`, listen for `rejectItem`, or watch `rejectedInsertCount()`. And `compute` still
+**8.27a A rejected write looks like a successful one to the caller.** `put`, `putIfAbsent`,
+`computeIfAbsent` and `merge` return null either way. Check `containsKey`, listen for
+`rejectItem`, or watch `rejectedInsertCount()`. (`keySet(v).add` and `entrySet().add` do tell:
+they return false for a dropped key.) And `compute` still
 runs its function for an absent key before the result is dropped; `computeIfAbsent` does not.
 
 **8.28 The default factory is shared by the whole JVM.** Libraries that all use
@@ -986,7 +991,9 @@ wait and never take a bin lock (architecture §9.1).
   `AssertionError` from a listener even though the entry was stored. On the timekeeper and event
   threads it is logged.
 - Expiry events with synchronous delivery run on whichever thread removes the entry (§4.6). So an
-  `Error` from an expiry listener can surface from an unrelated write, or from `expireNow()`.
+  `Error` from an expiry listener can surface from an unrelated write, or from `expireNow()`. If
+  that write's own listeners also failed, the first `Error` is thrown with the others attached as
+  suppressed (at most 8).
 - Before 2026-11-30 the `Error` escaped at once and left entries that were never removed, with wrong
   counts. Fixed.
 

@@ -1412,6 +1412,45 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * reused for the new value (size unchanged) and counted as expired.
      */
     final V putVal(K key, V value, boolean onlyIfAbsent, long ttlCode) {
+        return putVal(key, value, onlyIfAbsent, ttlCode, false);
+    }
+
+    /**
+     * putIfAbsent for the key set view's add: true only if the key was
+     * absent AND an entry was stored. A plain putVal returns null both for
+     * an insert and for one dropped by maxSize; Set.add must not report a
+     * dropped key as added.
+     */
+    final boolean addIfAbsent(K key, V value) {
+        return (maxSize == 0L) ? putVal(key, value, true) == null
+            : putVal(key, value, true, TTL_DEFAULT, true) == null;
+    }
+
+    /**
+     * put for the entry set view's add: true only if the key was absent
+     * AND the entry was stored (a put dropped by maxSize also returns null).
+     */
+    final boolean putReportingAdded(K key, V value) {
+        return (maxSize == 0L) ? putVal(key, value, false) == null
+            : putVal(key, value, false, TTL_DEFAULT, true) == null;
+    }
+
+    /**
+     * Returned instead of null by putVal(..., reportRejected = true) when
+     * atMaxSize() dropped the insert. Only compared by reference, never
+     * handed to callers outside this class.
+     */
+    static final Object REJECTED = new Object();
+
+    /**
+     * As putVal(key, value, onlyIfAbsent, ttlCode); with reportRejected, an
+     * insert dropped because the map is full returns REJECTED instead of
+     * null, so that a caller that must tell "added" from "dropped" (the
+     * key set view's add) can.
+     */
+    @SuppressWarnings("unchecked")
+    final V putVal(K key, V value, boolean onlyIfAbsent, long ttlCode,
+                   boolean reportRejected) {
         if (key == null || value == null) throw new NullPointerException();
         if (ttlCode == TTL_EXPIRED)       // already-past TTL: never inserts (design §7.2)
             return onlyIfAbsent ? get(key) : removeExpiredReturning(key);
@@ -1523,8 +1562,8 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             }
         }
         if (rejected) {
-            afterWrite(op, null, 0);
-            return rejectInsert(key, value);
+            afterRejectedWrite(op, null, 0, key, value);
+            return reportRejected ? (V)REJECTED : null;
         }
         addCount(1L, binCount);
         afterWrite(op, written, 0);
@@ -2809,17 +2848,17 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
                     if (!added) {
                         if (delta != 0)
                             addCount(delta, -1);
+                        if (rejected)
+                            return afterRejectedWrite(op, written, expiredFound, key, null);
                         afterWrite(op, written, expiredFound);
-                        return rejected ? rejectInsert(key, null) : val;
+                        return val;
                     }
                     break;
                 }
             }
         }
-        if (rejected) {                     // empty bin, map full
-            afterWrite(op, null, 0);
-            return rejectInsert(key, null);
-        }
+        if (rejected)                       // empty bin, map full
+            return afterRejectedWrite(op, null, 0, key, null);
         if (val != null)
             addCount(1L, binCount);
         afterWrite(op, written, expiredFound);
@@ -3132,8 +3171,10 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         }
         if (delta != 0)
             addCount((long)delta, binCount);
+        if (refused != null)
+            return afterRejectedWrite(op, written, expiredFound, key, refused);
         afterWrite(op, written, expiredFound);
-        return (refused != null) ? rejectInsert(key, refused) : val;
+        return val;
     }
 
     /**
@@ -3292,8 +3333,10 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         }
         if (delta != 0)
             addCount((long)delta, binCount);
+        if (rejected)
+            return afterRejectedWrite(op, written, expiredFound, key, value);
         afterWrite(op, written, expiredFound);
-        return rejected ? rejectInsert(key, value) : val;
+        return val;
     }
 
     // Hashtable legacy methods
@@ -4193,10 +4236,14 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
      * under-lock events (the new head is a new lock: another thread may
      * lock it and report on the same key as soon as it is published). The
      * caller must therefore record its events (onWrite/onExpired) BEFORE
-     * calling this. A reader that already reached the old node may still
-     * return its old value, as with any read racing a write; it never sees
-     * the entry twice or not at all, since the copy takes the old node's
-     * place with the same next.
+     * calling this. For the head, the new value is first stored in the old
+     * node itself, so that those under-lock listeners, like every other
+     * under-lock listener, see the new value if they read the map (the old
+     * node has no deadline: a reader that gets v from it only misses the
+     * TTL for that instant, never sees an expired value). A reader that
+     * already reached the old node may still return its old value, as with
+     * any read racing a write; it never sees the entry twice or not at all,
+     * since the copy takes the old node's place with the same next.
      */
     private Node<K,V> store(Node<K,V>[] tab, int i, Node<K,V> pred, Node<K,V> e,
                             V v, int d, WriteOp op) {
@@ -4212,8 +4259,10 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         TimedNode<K,V> q = new TimedNode<K,V>(e.hash, e.key, v, e.next, d);
         if (pred != null)
             pred.next = q;                  // volatile: publishes q, fields set
-        else
+        else {
+            e.val = v;                      // under-lock listeners read the new value
             unlinkHead(tab, i, q, op);      // under-lock events first, then the new head
+        }
         return q;
     }
 
@@ -4237,15 +4286,47 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         }
         if (op.ls != null)
             fireAfter(op);
+        // A local, never op.failure: op may be a shared, read-only op (sharedOp).
+        Throwable failure = op.failure;
         if (op.nowTick != 0 && (x = index) != null) {
-            if (backlog > INTAKE_BACKLOG)
-                awaitIntake(mine, op.nowTick);
             if (expiredFound != 0)
                 x.expired.add(expiredFound);
-            maybeDrain(x, op.nowTick);
+            try {
+                // Maintenance may expire other keys and rethrow their
+                // listeners' Errors: keep this write's own failure, add those.
+                if (backlog > INTAKE_BACKLOG)
+                    awaitIntake(mine, op.nowTick);
+                maybeDrain(x, op.nowTick);
+            } catch (RuntimeException | Error ex) {
+                failure = ListenerSupport.first(failure, ex);
+            }
         }
-        if (op.failure != null)                 // the write is complete: report the listener's Error
-            rethrowListenerFailure(op.failure);
+        if (failure != null)                    // the write is complete: report the listener's Error
+            rethrowListenerFailure(failure);
+    }
+
+    /**
+     * Completes a write that atMaxSize() refused: the write's maintenance
+     * (afterWrite), then the rejection's count and rejectItem calls
+     * (rejectInsert). Both always run, even if the other throws; a failure
+     * of either is rethrown after both. Returns null, the caller's result.
+     */
+    private V afterRejectedWrite(WriteOp op, Node<K,V> written, int expiredFound,
+                                 K key, V value) {
+        Throwable failure = null;
+        try {
+            afterWrite(op, written, expiredFound);
+        } catch (RuntimeException | Error ex) {
+            failure = ex;
+        }
+        try {
+            rejectInsert(key, value);
+        } catch (RuntimeException | Error ex) {
+            failure = ListenerSupport.first(failure, ex);
+        }
+        if (failure != null)
+            rethrowListenerFailure(failure);
+        return null;
     }
 
     private ExpiryIndex<K,V> ensureIndex() {
@@ -4765,10 +4846,21 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             // a slack since its last sweep. The second test stops a shard
             // with little garbage from sweeping again and again while the
             // garbage sits in another shard that has not swept yet.
+            //
+            // A shard that alone holds more than twice the entries plus a
+            // slack always sweeps: at most `live` of its nodes can be live, so
+            // more than half are garbage, whatever its growth. Without this, a
+            // shard that swept at a high level (sweptAt) would never sweep again
+            // after most entries were removed: removed nodes stay counted in
+            // indexed, so indexed never rises above sweptAt, and the dead nodes
+            // (keys and values) would stay reachable until their deadlines.
+            // With one shard this is exactly the single-wheel rule.
             long live = Math.max(sumCount(), 0L);
             long slack = Math.max(slots.length, COMPACT_SLACK);
-            if (w.indexed - w.sweptAt <= slack ||
-                w.owner.indexedTotal(w) <= 2L * live + slack * w.owner.shardsInUse())
+            boolean ownOver = w.indexed > 2L * live + slack;
+            if (!ownOver &&
+                (w.indexed - w.sweptAt <= slack ||
+                 w.owner.indexedTotal(w) <= 2L * live + slack * w.owner.shardsInUse()))
                 return true;
             i = 0;
             w.compactSkip = 0;
@@ -7768,7 +7860,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             V v;
             if ((v = value) == null)
                 throw new UnsupportedOperationException();
-            return map.putVal(e, v, true) == null;
+            return map.addIfAbsent(e, v);
         }
 
         /**
@@ -7788,7 +7880,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             if ((v = value) == null)
                 throw new UnsupportedOperationException();
             for (K e : c) {
-                if (map.putVal(e, v, true) == null)
+                if (map.addIfAbsent(e, v))
                     added = true;
             }
             return added;
@@ -7939,7 +8031,7 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         }
 
         public boolean add(Entry<K,V> e) {
-            return map.putVal(e.getKey(), e.getValue(), false) == null;
+            return map.putReportingAdded(e.getKey(), e.getValue());
         }
 
         public boolean addAll(Collection<? extends Entry<K,V>> c) {

@@ -339,18 +339,21 @@ public final class CacheFactory implements AutoCloseable {
     private boolean pass() {
         var t = publishTick();
         var more = false;
+        var failed = false;
         if (t != lastCleanupTick || workLeft) {
             for (var m : timed) {   // round robin: one budget each
                 try {
                     more |= m.timekeeperDrain();
                 } catch (RuntimeException | Error ex) {   // e.g. a listener's Error: other caches go on
                     LOG.log(System.Logger.Level.WARNING, "timekeeper drain failed", ex);
-                    more = true;                          // that drain stopped early: come back
+                    failed = true;                        // that drain stopped early: come back
                 }
             }
             lastCleanupTick = t;
         }
-        workLeft = more;
+        // A failed drain is retried on the next pass, but only after the usual
+        // park: a failure that repeats must not turn this loop into a busy spin.
+        workLeft = more || failed;
         return more;
     }
 

@@ -158,15 +158,30 @@ final class ListenerSupport {
      * left entries never indexed for expiry (never removed) and counts wrong.
      */
 
-    /** Combines failures: the first one, with later ones added as suppressed. */
+    /**
+     * Combines failures: the first one, with later ones added as suppressed.
+     * A listener may throw the same Error instance again and again (a static
+     * one, or the JVM's preallocated OutOfMemoryError), so this adds at most
+     * MAX_SUPPRESSED to any one Error, and never one it already holds:
+     * otherwise its suppressed list would grow with every write.
+     */
     static Throwable first(Throwable f, Throwable t) {
         if (t == null || t == f)
             return f;
         if (f == null)
             return t;
-        f.addSuppressed(t);
+        Throwable[] held = f.getSuppressed();
+        if (held.length < MAX_SUPPRESSED) {
+            for (Throwable h : held)
+                if (h == t)
+                    return f;
+            f.addSuppressed(t);
+        }
         return f;
     }
+
+    /** Most failures first() adds as suppressed to one Error. */
+    static final int MAX_SUPPRESSED = 8;
 
     /**
      * Calls the listener method matching the event. Logs a RuntimeException;

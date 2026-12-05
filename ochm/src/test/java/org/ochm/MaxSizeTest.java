@@ -503,4 +503,25 @@ class MaxSizeTest {
         assertEquals(0, m.maxSize());
         assertEquals(0, m.rejectedInsertCount());
     }
+
+    @Test
+    void keySetAddReportsAnInsertDroppedByMaxSizeAsNotAdded() {
+        var m = new ObservableConcurrentHashMap<String,Integer>();
+        m.setMaxSize(1);
+        var keys = m.keySet(0);
+        assertTrue(keys.add("a"));
+        assertFalse(keys.add("b"), "a dropped key must not be reported as added");
+        assertFalse(m.containsKey("b"));
+        assertFalse(keys.addAll(List.of("c", "d")), "nothing was added");
+        assertFalse(keys.add("a"), "already present");
+        assertEquals(3, m.rejectedInsertCount());
+        assertFalse(m.entrySet().add(java.util.Map.entry("e", 5)), "entrySet().add of a dropped key");
+        assertFalse(m.containsKey("e"));
+        assertEquals(4, m.rejectedInsertCount());
+        m.remove("a");
+        assertTrue(keys.add("b"));
+        assertFalse(m.entrySet().add(java.util.Map.entry("f", 6)), "full again");
+        m.remove("b");
+        assertTrue(m.entrySet().add(java.util.Map.entry("f", 6)));
+    }
 }

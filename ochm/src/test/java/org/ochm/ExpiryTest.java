@@ -841,4 +841,40 @@ class ExpiryTest {
         assertNull(m.putIfAbsent(new Col(99), "z"));
         assertEquals(13, m.size());
     }
+
+    @Test
+    void compactionStillSweepsAfterMostEntriesAreRemoved() {
+        // a sweep at a high level must not stop later sweeps: removed nodes stay
+        // counted as indexed, so the index never grows past that level again
+        ObservableConcurrentHashMap<Integer,Integer> m =
+            new ObservableConcurrentHashMap<>(16, Duration.ofHours(1), ticker);
+        m.expiryShards = 1;
+        var n = 50_000;
+        for (var i = 0; i < n; i++)
+            m.put(i, i);
+        // remove/re-put churn in small batches, each followed by a full drain,
+        // until a sweep has run: it ends (sweptAt) with about n nodes indexed
+        long sweeps = 0;
+        for (int i = 0, batches = 0; sweeps == 0; i = (i + 1_000) % n) {
+            assertTrue(++batches < 1_000, "no compaction sweep ran during the churn");
+            for (var k = i; k < i + 1_000; k++) {
+                m.remove(k);
+                m.put(k, k);
+            }
+            ticker.advance(TICK);
+            m.expireNow();
+            sweeps = m.indexStats()[1];
+        }
+        for (var i = 100; i < n; i++)                // now remove almost everything
+            m.remove(i);
+        for (var t = 0; t < 4; t++) {
+            ticker.advance(TICK);
+            m.expireNow();
+        }
+        var st = m.indexStats();
+        assertTrue(st[1] > sweeps, "no sweep after the removals");
+        assertTrue(st[0] <= 2L * 100 + ObservableConcurrentHashMap.WHEEL_SLOTS
+                   + ObservableConcurrentHashMap.COMPACT_SLACK, "index kept " + st[0] + " nodes");
+        assertEquals(100, m.size());
+    }
 }

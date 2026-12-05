@@ -10,7 +10,7 @@ and event threads.
 | [`ochm`](ochm) | The library (package `org.ochm`) and its unit tests. No runtime dependencies. |
 | [`ochm-samples`](ochm-samples) | Real-world usage samples (`org.ochm.samples`), each with a test and a live demo (`ochm-samples/run.sh`). |
 | [`ochm-tests-jmh`](ochm-tests-jmh) | JMH benchmarks and runners (`org.ochm.bench`): ochm against the JDK map, Caffeine 3.3.1 and Coherence CE 26.1, expiry churn, memory per entry (`ochm-tests-jmh/bench.sh`); a large-heap G1 comparison (`ochm-tests-jmh/large-heap.sh`). |
-| [`ochm-tests-stress`](ochm-tests-stress) | Randomized multi-threaded stress tests: per-thread models, event shadows for every delivery mode, `clear()` races, expiry-index and intake bounds under full-speed churn. 6 s per test in a normal build; `-Dstress.seconds=600` for a long run. |
+| [`ochm-tests-stress`](ochm-tests-stress) | Randomized multi-threaded stress tests: per-thread models (also with 8 expiry shards and with colliding keys in tree bins), event shadows for every delivery mode, `clear()` races, expiry-index and intake bounds under full-speed churn, the maximum size, listener `Error`s, re-entrant listeners and compute functions (deadlock check), a steady heap under long churn, serialization and iteration racing writers, caches destroyed while written. 6 s per test in a normal build; `-Dstress.seconds=600` for a long run. |
 | [`docs`](docs) | Developer manual (`docs/developer-manual.md`: API, recipes, best practices, pitfalls), architecture and design (`docs/architecture.md`: from `ConcurrentMap` and CHM to OCHM, step by step, with the reason for every decision), the original design notes and measurement log (`docs/design-history.md`), and benchmark results (`docs/bench-results/`). |
 
 ## Build
@@ -19,7 +19,7 @@ Needs **JDK 25** (ochm uses `java.base` internals; the build adds the required `
 
 ```bash
 mvn test                      # all modules: library, samples and short stress tests (compiles the benchmarks)
-mvn -pl ochm-tests-stress -am test -Dstress.seconds=600   # long stress run (about 40 min)
+mvn -pl ochm-tests-stress -am test -Dstress.seconds=600   # long stress run (12 tests: about 2 h)
 ochm-samples/run.sh           # the sample demos
 ochm-tests-jmh/bench.sh --quick   # a quick benchmark pass (see the script header for modes)
 ```

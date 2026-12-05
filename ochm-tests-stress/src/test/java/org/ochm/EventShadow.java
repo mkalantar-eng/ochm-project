@@ -66,6 +66,8 @@ final class EventShadow implements MapListener<Integer, Integer> {
     }
 
     @Override public void rejectItem(MapEvent<Integer, Integer> e) {
+        if (e.isMapFull())          // a dropped insert (maxSize): no event was lost
+            return;
         rejected.increment();
         gapped.add(e.getKey());
     }

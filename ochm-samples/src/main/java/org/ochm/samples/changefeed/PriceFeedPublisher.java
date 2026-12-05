@@ -64,6 +64,8 @@ public final class PriceFeedPublisher {
                 sink.delisted(e.getKey());
             }
             @Override public void rejectItem(MapEvent<String, BigDecimal> e) {
+                if (e.isMapFull())                     // a dropped insert, not a gap in the feed
+                    return;
                 rejected.increment();                  // on the writer's thread: keep it cheap
                 dirty.add(e.getKey());
             }

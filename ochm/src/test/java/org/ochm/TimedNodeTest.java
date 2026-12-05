@@ -289,4 +289,24 @@ class TimedNodeTest {
         assertEquals(List.of(), List.copyOf(bad).subList(0, Math.min(5, bad.size())));
         assertEquals(new HashMap<>(m), new HashMap<>(shadow));
     }
+
+    @Test
+    void underLockListenerReadsTheNewValueWhenAPlainHeadBecomesTimed() {
+        // the head of its bin is a plain node; giving it a TTL replaces it by a
+        // TimedNode copy, and the under-lock listener must see the new value,
+        // as for every other write
+        var m = new ObservableConcurrentHashMap<String,Integer>(16, NEVER, ticker);
+        m.put("a", 1);
+        assertEquals(ObservableConcurrentHashMap.Node.class, nodeClass(m, "a"));
+        var seen = new AtomicInteger();
+        m.addMapListener(new MapListener<String,Integer>() {
+            public void entryUpdated(MapEvent<String,Integer> e) {
+                seen.set(m.get("a"));
+            }
+        }, false, Delivery.SYNC_UNDER_LOCK);
+        m.put("a", 2, Duration.ofMinutes(1));
+        assertEquals(2, seen.get(), "under-lock listener read the old value");
+        assertEquals(ObservableConcurrentHashMap.TimedNode.class, nodeClass(m, "a"));
+        assertEquals(2, m.get("a"));
+    }
 }
