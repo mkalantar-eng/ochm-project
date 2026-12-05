@@ -1492,29 +1492,45 @@ The first run left the `computeIfAbsent` chain mutation alive; the test was tigh
 
 ---
 
-## Appendix: open items at the end of the session
+## Appendix: state and open items (updated 2026-12-05)
 
-- §50–51 are committed on master (ced3002). §52 is on branch `timednode-sharded`, not committed.
-- Everything through §49 is committed and pushed (`origin/master` at a3fef37; the user pushed §49). The rewritten history (without the session log) was force-pushed by the user before that.
-- Decision pending from the user: `TimedNode` (c).
-- Through §42:
-  - steps 1–2 (§37);
-  - four-implementation standard suite, legends, long run, index compaction, plain-language summary (§38–39);
-  - mode-D delivery fixes (§40);
-  - JDK traversal loop for untimed maps (§41);
-  - `get`-first `putIfAbsent`/`computeIfAbsent` hits (§42).
-- From the long run (§38, design §10.8):
-  - ~~profile mode D against Caffeine's async listener~~ done (§40);
-  - ~~profile `reduceValuesSequential` at 1 K~~ done (§41: −28 % → −8 %);
-  - ~~add a lock-free pre-check for `putIfAbsent` and `computeIfAbsent` hits~~ done (§42).
-- New follow-ups from §40–42:
-  - mode D: per-delivered-event cost is now ahead of Caffeine; what is left is rejection under CPU saturation (bounded queues by design, D8);
-  - `reduceValuesSequential` at 1 K still −8 % (per-call branch);
-  - full iteration at 1 M −5 to −13 % (40 B vs 32 B nodes; `TimedNode` would remove it);
-  - `putIfAbsent` hits 4–14 % behind Caffeine.
-- Review items not done (§32): 6 (precomputed per-key registration arrays), 8 (wheel in its own class).
-- Phase 3 candidates (design §10): filter registration, `ExpiryPolicy`, expired-node dropping and copy-filing in `transfer`, optional `TimedNode` (removes the +8 B/node write cost), hierarchical wheel, mode C (user `Executor`), `entriesExpired(List)` batching.
-- Not done in phase 2: per-cache `keyType`/`valueType` checks; `ExpiryScheduler`/pacer for standalone maps (§5.4).
-- Benchmarks not yet run: cached tick vs `System.nanoTime()` on reads of TTL entries (design benchmark 2); B vs D listener crossover (§7.5, estimated ~1 µs).
-- Older optional items: `./bench.sh -f 5 --pollute ReadBenchmark.getMiss` to settle the +12 % `getMiss` difference; making `--pollute` the default in `CompareRunner`.
-- Everything through §36's commit of the benchmarks is committed; see `git log` for later commits.
+**Repository state:**
+- History is linear. `timednode-sharded` (§52–53) and `max-size` (§54) were fast-forwarded into `master`, which is at `ba987ae`:
+  - `79b0857` `TimedNode` and the sharded expiry index (§52);
+  - `4afc32e` read-path fixes, `expiryShards`, Caffeine comparison (§53);
+  - `ba987ae` maximum size that rejects instead of evicting (§54).
+- Remote `cpsremote` has `master`, `timednode-sharded` and `max-size` up to date.
+- Remote `origin` (GitHub): the last fetched `origin/master` is `8c98bcf` (§48). §49 onward is not on `origin` as far as the local refs show; pushing from the 16-CPU VM failed for lack of GitHub credentials.
+- The local branch `backup/before-session-log-removal` (§45) no longer exists.
+- Tests: 148 pass (unit, samples, stress), §54.
+
+**Decisions taken since the previous appendix:**
+- `TimedNode` (item c of §45): done (§52), together with several filing threads (sharded index).
+- Earlier index sweeps: measured and rejected by the user (§51).
+- Maximum size: rejects silently with `rejectItem(MAP_FULL)`, approximate limit (§54).
+
+**Known gaps:**
+- Memory held for removed TTL entries: up to 151–166 B per live entry at peak, against Caffeine's 124 B (§51, §53). The fix that was measured costs 13–15 % throughput and was rejected.
+- Factory-cache hits on TTL entries: about 10 % (0.9 ns) slower than before `TimedNode` at 1K entries; within error at 1M (§53).
+- Iteration over maps with TTL entries: 45–72 % slower than the JDK map (per-entry check loop; not tuned, §53).
+- Standalone maps read the real clock: one `System.nanoTime()` is 22 ns on the VM, so standalone TTL hits run at about a quarter of factory-cache hits (§53).
+- TTL inserts with the maximum size set but no TTL: 34–38 against 36–47 M/s (§54).
+- Mode D under CPU saturation: events are rejected by design (bounded queues, D8) (§40, §50).
+- `reduceValuesSequential` at 1K: −8 % (§41).
+- `putIfAbsent` hits: 4–14 % behind Caffeine (§42).
+
+**Not built yet (phase 3 candidates):**
+- filter-based listener registration;
+- `ExpiryPolicy` (per-entry policy `(k, v) -> Duration`);
+- dropping expired nodes and copy-filing in `transfer`;
+- hierarchical timer wheel;
+- mode C (user `Executor`);
+- `entriesExpired(List)` batching;
+- per-cache `keyType`/`valueType` checks;
+- `ExpiryScheduler`/pacer for standalone maps (design-history §5.4).
+- Review items from §32 not done: 6 (precomputed per-key registration arrays), 8 (wheel in its own class).
+
+**Benchmarks not yet run:**
+- cached tick against `System.nanoTime()` on reads of TTL entries, as a benchmark of its own (design benchmark 2; §53 gives a first figure);
+- B against D listener crossover (estimated ~1 µs per listener call);
+- `./bench.sh -f 5 --pollute ReadBenchmark.getMiss` for the old +12 % `getMiss` difference; making `--pollute` the default in `CompareRunner`.
