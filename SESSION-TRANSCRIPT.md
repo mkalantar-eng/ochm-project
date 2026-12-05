@@ -1521,7 +1521,19 @@ Committed on request (*"yes"*), with this transcript.
 
 ---
 
-## Appendix: state and open items (updated 2026-12-05, §55)
+## 56. `reduceValuesSequential` at 1K: the per-entry check, accepted (2026-12-05)
+
+*"why is reduceValuesSequential at 1K still slow"*
+
+- **JMH, 5 forks** (µs per pass, lower is better): JDK map 9.3–10.0, plain OCHM 9.6 or 11 (the JIT inlines the ~190-bytecode loop body only when it judges the call site hot), TTL map 12.4–12.6 in every fork: a steady +2.7 ns per entry.
+- **Scratch copy with the check switchable** (ns per entry): plain 10.3–11.1, TTL 12.0–12.9, TTL with the check off 10.3–11.0, TTL with an exact class test first 11.6. The check is the whole gap: `instanceof TimedNode`, the `deadline` load and a compare in a loop that otherwise costs about 10 ns per entry; at 1K nothing else hides it.
+- **Options offered:** accept it; skip the check while no deadline can be due (needs a safely raised lower bound on all deadlines); exact class test (about 0.5 ns).
+
+*"accept 1"*: accepted as the cost of hiding expired entries that are not yet removed (R2). Recorded in architecture §18. No code change.
+
+---
+
+## Appendix: state and open items (updated 2026-12-05, §56)
 
 **Repository state:**
 - History is linear. `timednode-sharded` (§52–53) and `max-size` (§54) were fast-forwarded into `master`, which is at `ba987ae`:
@@ -1541,7 +1553,7 @@ Committed on request (*"yes"*), with this transcript.
 **Known gaps:**
 - Memory held for removed TTL entries: up to 151–166 B per live entry at peak, against Caffeine's 124 B (§51, §53). The fix that was measured costs 13–15 % throughput and was rejected.
 - Factory-cache hits on TTL entries: about 10 % (0.9 ns) slower than before `TimedNode` at 1K entries; within error at 1M (§53).
-- Iteration over maps with TTL entries: 7–26 % slower than the JDK map at 1M (larger node, per-entry check); `reduceValuesSequential` at 1K 1.5× (§55; was 45–72 %, caused by `WriteOp` garbage between nodes).
+- Iteration over maps with TTL entries: 7–26 % slower than the JDK map at 1M (larger node, per-entry check); `reduceValuesSequential` at 1K 1.25–1.5×, accepted: it is the per-entry expiry check (§56). (Was 45–72 %, caused by `WriteOp` garbage between nodes, §55.)
 - Standalone maps read the real clock: one `System.nanoTime()` is 22 ns on the VM, so standalone TTL hits run at about a quarter of factory-cache hits (§53).
 - TTL inserts with the maximum size set but no TTL: 34–38 against 36–47 M/s (§54).
 - Mode D under CPU saturation: events are rejected by design (bounded queues, D8) (§40, §50).

@@ -1715,7 +1715,13 @@ Measured gaps that remain:
 - a hit on a TTL entry of a **standalone** map reads the clock (22 ns on the test VM, against a 7 ns
   lookup); factory caches read the cached tick instead;
 - iteration over 1 M plain entries is 1–7 % slower; over TTL entries 7–26 % slower (the larger
-  node and the per-entry check), and `reduceValuesSequential` at 1K is 1.5× slower (2026-12-05);
+  node and the per-entry check), and `reduceValuesSequential` at 1K is 1.25–1.5× slower
+  (2026-12-05). **Accepted:** at 1K the whole gap is the per-entry expiry check (with the check
+  switched off the TTL map matches the plain map), about 2 ns per entry: `instanceof TimedNode`,
+  the `deadline` load and a compare in a loop that otherwise costs about 10 ns per entry. It is the
+  price of hiding expired entries that are not yet removed (R2). An exact class test saves only
+  about 0.5 ns; skipping the check while no deadline can be due would need a safely raised lower
+  bound on all deadlines, which was judged not worth its race proofs;
 - TTL writes are about half as fast as plain writes on 16 threads (clock read, larger node, the
   drains). Writes with per-entry TTLs that differ per write, or with listeners, still allocate a
   `WriteOp`;
