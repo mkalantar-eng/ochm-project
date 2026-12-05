@@ -85,6 +85,9 @@ A standalone map reads the clock on every hit of an entry with a TTL: 22 ns on t
 - **No TTL:** plain nodes are JDK-sized now, so iteration over 1M entries went from 12–20 % slower
   than the JDK map to 1–7 %.
 - **With a TTL:** iteration is 45–72 % slower than the JDK map, on master too.
+  - **Correction (2026-12-05):** the explanation below was wrong. The cause was a garbage
+    `WriteOp` allocated between consecutive nodes; the check costs about 10 %. Fixed, see
+    `../2026-12-05-shared-writeop/`.
   - The clock is read only once per traversal. The cost is the per-entry check loop
     (`advanceLive`), plus the locality of nodes filed into the index.
   - At 1K the branch adds 8–21 % to it.

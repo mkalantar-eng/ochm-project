@@ -971,6 +971,12 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
     private transient long defaultTtl = TTL_NEVER;
     /** Expiry index (its shards); created on the first write that sets a deadline. */
     private transient volatile ExpiryIndex<K,V> index;
+    /**
+     * Listener-free WriteOps shared by timed writes (see sharedOp): one
+     * slot per thread stripe, SHARED_OP_STRIDE references apart so that
+     * stripes do not share a cache line. Created on the first such write.
+     */
+    private transient volatile WriteOp[] sharedOps;
 
     /** Listener registrations; null when there are none (one volatile check per write). */
     private transient volatile ListenerSupport listeners;
@@ -3941,6 +3947,13 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
         boolean timed = (ttl != TTL_NEVER || index != null);
         if (!timed && ls == null)
             return null;            // no deadlines, no listeners: nothing to do
+        if (ls == null) {           // timed, no listeners: an immutable op can be shared
+            long now = ticker.read();
+            int d;
+            if ((d = deadlineAt(ttl, now)) != 0)
+                ensureIndex();
+            return sharedOp(tickAt(now), d, keep);
+        }
         WriteOp op = new WriteOp();
         op.ls = ls;
         op.key = key;
@@ -3951,6 +3964,42 @@ public class ObservableConcurrentHashMap<K,V> extends AbstractMap<K,V>
             if ((op.deadline = deadlineAt(ttl, now)) != 0)
                 ensureIndex();
         }
+        return op;
+    }
+
+    /** References between two stripes of sharedOps: 64 B with compressed oops. */
+    static final int SHARED_OP_STRIDE = 16;
+
+    /**
+     * A WriteOp for a timed write without listeners, reused by this
+     * thread's stripe while the tick, deadline and KEEP_TTL flag match.
+     *
+     * <p>Why: a fresh op per timed write was garbage allocated between
+     * consecutive TimedNodes, spreading the nodes over about twice the
+     * memory; iterating a freshly filled TTL map then ran 2-3x slower than
+     * the JDK map (architecture §15). Sharing is safe because an op with
+     * ls == null is never written after this method publishes it: every
+     * later write to an op (onWrite, onExpired, lockedHook, fail, the
+     * event and mode-D fields) is reached only when ls != null, and its
+     * key is read only on those paths. Several threads may use one op at
+     * once; it is read-only to all of them.
+     */
+    private WriteOp sharedOp(int tick, int d, boolean keep) {
+        WriteOp[] c;
+        if ((c = sharedOps) == null) {
+            int stripes = Math.min(16, Integer.highestOneBit(Math.max(1, NCPU - 1)) << 1);
+            sharedOps = c = new WriteOp[stripes * SHARED_OP_STRIDE];   // a racing init loses a cache entry, nothing else
+        }
+        long off = ((long)((probe() & (c.length / SHARED_OP_STRIDE - 1)) * SHARED_OP_STRIDE)
+                    << ASHIFT) + ABASE;
+        WriteOp op = (WriteOp)U.getReferenceAcquire(c, off);
+        if (op != null && op.nowTick == tick && op.deadline == d && op.keep == keep)
+            return op;
+        op = new WriteOp();
+        op.nowTick = tick;
+        op.deadline = d;
+        op.keep = keep;
+        U.putReferenceRelease(c, off, op);          // fields before the reference
         return op;
     }
 

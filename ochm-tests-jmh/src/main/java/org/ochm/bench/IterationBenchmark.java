@@ -37,10 +37,28 @@ public class IterationBenchmark {
     org.ochm.ObservableConcurrentHashMap<Integer, Integer> ochmMap;
     Map<Integer, Integer> map;
 
+    /**
+     * {@code -Dbench.keys=scrambled}: keys {@code i * 0x9E3779B1} instead of {@code 0..n-1}.
+     * Sequential keys put each node in its own bin in allocation order, so a traversal is an
+     * ideal sequential memory sweep; scrambled keys visit nodes in random memory order, as real
+     * keys do.
+     */
+    static final boolean SCRAMBLED_KEYS = "scrambled".equals(System.getProperty("bench.keys"));
+    /**
+     * {@code -Dbench.gcAfterSetup=true}: a full GC after filling, so the nodes are measured in
+     * the compacted layout a long-lived map has, not in their allocation layout.
+     */
+    static final boolean GC_AFTER_SETUP = Boolean.getBoolean("bench.gcAfterSetup");
+
     @Setup
     public void setup() {
         isJdk = Maps.JDK.equals(impl);
         var keys = Maps.keys(size, 0);
+        if (SCRAMBLED_KEYS) {
+            for (var i = 0; i < size; i++) {
+                keys[i] = i * 0x9E3779B1;           // odd multiplier: a bijection, so keys stay distinct
+            }
+        }
         if (isJdk) {
             jdkMap = new java.util.concurrent.ConcurrentHashMap<>();
             map = jdkMap;
@@ -53,6 +71,9 @@ public class IterationBenchmark {
         Maps.checkImpl(map, impl);
         for (var k : keys) {
             map.put(k, k);
+        }
+        if (GC_AFTER_SETUP) {
+            System.gc();
         }
     }
 

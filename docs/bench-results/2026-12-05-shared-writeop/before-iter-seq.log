@@ -1,0 +1,1167 @@
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.forEachBiConsumer
+# Parameters: (impl = jdk, size = 1000)
+
+# Run progress: 0.00% complete, ETA 00:04:48
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 6.980 us/op
+# Warmup Iteration   2: 6.726 us/op
+# Warmup Iteration   3: 6.371 us/op
+Iteration   1: 6.378 us/op
+Iteration   2: 6.381 us/op
+Iteration   3: 6.349 us/op
+
+# Run progress: 2.08% complete, ETA 00:05:07
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 6.122 us/op
+# Warmup Iteration   2: 6.186 us/op
+# Warmup Iteration   3: 5.903 us/op
+Iteration   1: 5.823 us/op
+Iteration   2: 5.809 us/op
+Iteration   3: 5.819 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.forEachBiConsumer":
+  6.093 ±(99.9%) 0.849 us/op [Average]
+  (min, avg, max) = (5.809, 6.093, 6.381), stdev = 0.303
+  CI (99.9%): [5.244, 6.942] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.forEachBiConsumer
+# Parameters: (impl = jdk, size = 1000000)
+
+# Run progress: 4.17% complete, ETA 00:04:58
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 11332.386 us/op
+# Warmup Iteration   2: 10987.231 us/op
+# Warmup Iteration   3: 11127.243 us/op
+Iteration   1: 11124.440 us/op
+Iteration   2: 11255.608 us/op
+Iteration   3: 11103.874 us/op
+
+# Run progress: 6.25% complete, ETA 00:04:55
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 11425.207 us/op
+# Warmup Iteration   2: 11370.961 us/op
+# Warmup Iteration   3: 11132.330 us/op
+Iteration   1: 11154.903 us/op
+Iteration   2: 11223.414 us/op
+Iteration   3: 11092.752 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.forEachBiConsumer":
+  11159.165 ±(99.9%) 186.519 us/op [Average]
+  (min, avg, max) = (11092.752, 11159.165, 11255.608), stdev = 66.515
+  CI (99.9%): [10972.646, 11345.685] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.forEachBiConsumer
+# Parameters: (impl = ochm, size = 1000)
+
+# Run progress: 8.33% complete, ETA 00:04:49
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 6.276 us/op
+# Warmup Iteration   2: 5.899 us/op
+# Warmup Iteration   3: 6.020 us/op
+Iteration   1: 6.423 us/op
+Iteration   2: 6.496 us/op
+Iteration   3: 6.030 us/op
+
+# Run progress: 10.42% complete, ETA 00:04:42
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 6.905 us/op
+# Warmup Iteration   2: 6.743 us/op
+# Warmup Iteration   3: 6.390 us/op
+Iteration   1: 6.414 us/op
+Iteration   2: 6.390 us/op
+Iteration   3: 6.405 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.forEachBiConsumer":
+  6.360 ±(99.9%) 0.465 us/op [Average]
+  (min, avg, max) = (6.030, 6.360, 6.496), stdev = 0.166
+  CI (99.9%): [5.895, 6.824] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.forEachBiConsumer
+# Parameters: (impl = ochm, size = 1000000)
+
+# Run progress: 12.50% complete, ETA 00:04:35
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 12559.733 us/op
+# Warmup Iteration   2: 12339.885 us/op
+# Warmup Iteration   3: 12089.686 us/op
+Iteration   1: 11957.102 us/op
+Iteration   2: 12064.606 us/op
+Iteration   3: 12121.516 us/op
+
+# Run progress: 14.58% complete, ETA 00:04:29
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 13047.069 us/op
+# Warmup Iteration   2: 12352.037 us/op
+# Warmup Iteration   3: 12218.989 us/op
+Iteration   1: 12707.370 us/op
+Iteration   2: 12643.761 us/op
+Iteration   3: 12825.833 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.forEachBiConsumer":
+  12386.698 ±(99.9%) 1064.387 us/op [Average]
+  (min, avg, max) = (11957.102, 12386.698, 12825.833), stdev = 379.570
+  CI (99.9%): [11322.311, 13451.084] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.forEachBiConsumer
+# Parameters: (impl = ochmTtl, size = 1000)
+
+# Run progress: 16.67% complete, ETA 00:04:23
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 8.951 us/op
+# Warmup Iteration   2: 8.671 us/op
+# Warmup Iteration   3: 7.449 us/op
+Iteration   1: 7.566 us/op
+Iteration   2: 7.581 us/op
+Iteration   3: 7.569 us/op
+
+# Run progress: 18.75% complete, ETA 00:04:16
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 8.663 us/op
+# Warmup Iteration   2: 8.379 us/op
+# Warmup Iteration   3: 7.351 us/op
+Iteration   1: 6.903 us/op
+Iteration   2: 7.042 us/op
+Iteration   3: 7.724 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.forEachBiConsumer":
+  7.398 ±(99.9%) 0.946 us/op [Average]
+  (min, avg, max) = (6.903, 7.398, 7.724), stdev = 0.338
+  CI (99.9%): [6.451, 8.344] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.forEachBiConsumer
+# Parameters: (impl = ochmTtl, size = 1000000)
+
+# Run progress: 20.83% complete, ETA 00:04:09
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 22996.606 us/op
+# Warmup Iteration   2: 21994.264 us/op
+# Warmup Iteration   3: 21762.192 us/op
+Iteration   1: 22056.909 us/op
+Iteration   2: 21909.803 us/op
+Iteration   3: 21916.910 us/op
+
+# Run progress: 22.92% complete, ETA 00:04:04
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 19521.194 us/op
+# Warmup Iteration   2: 18888.747 us/op
+# Warmup Iteration   3: 18952.542 us/op
+Iteration   1: 19082.629 us/op
+Iteration   2: 18999.157 us/op
+Iteration   3: 18977.001 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.forEachBiConsumer":
+  20490.402 ±(99.9%) 4521.543 us/op [Average]
+  (min, avg, max) = (18977.001, 20490.402, 22056.909), stdev = 1612.426
+  CI (99.9%): [15968.859, 25011.944] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.iterateEntrySet
+# Parameters: (impl = jdk, size = 1000)
+
+# Run progress: 25.00% complete, ETA 00:03:58
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 7.909 us/op
+# Warmup Iteration   2: 7.363 us/op
+# Warmup Iteration   3: 8.707 us/op
+Iteration   1: 8.242 us/op
+Iteration   2: 8.023 us/op
+Iteration   3: 8.743 us/op
+
+# Run progress: 27.08% complete, ETA 00:03:51
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 7.458 us/op
+# Warmup Iteration   2: 7.547 us/op
+# Warmup Iteration   3: 8.760 us/op
+Iteration   1: 8.793 us/op
+Iteration   2: 8.778 us/op
+Iteration   3: 8.832 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.iterateEntrySet":
+  8.569 ±(99.9%) 0.970 us/op [Average]
+  (min, avg, max) = (8.023, 8.569, 8.832), stdev = 0.346
+  CI (99.9%): [7.599, 9.539] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.iterateEntrySet
+# Parameters: (impl = jdk, size = 1000000)
+
+# Run progress: 29.17% complete, ETA 00:03:44
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 13728.614 us/op
+# Warmup Iteration   2: 13237.209 us/op
+# Warmup Iteration   3: 13296.477 us/op
+Iteration   1: 13293.645 us/op
+Iteration   2: 13260.669 us/op
+Iteration   3: 13171.567 us/op
+
+# Run progress: 31.25% complete, ETA 00:03:37
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 13216.476 us/op
+# Warmup Iteration   2: 12908.302 us/op
+# Warmup Iteration   3: 12668.876 us/op
+Iteration   1: 12494.536 us/op
+Iteration   2: 13732.460 us/op
+Iteration   3: 12969.156 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.iterateEntrySet":
+  13153.672 ±(99.9%) 1145.855 us/op [Average]
+  (min, avg, max) = (12494.536, 13153.672, 13732.460), stdev = 408.623
+  CI (99.9%): [12007.817, 14299.527] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.iterateEntrySet
+# Parameters: (impl = ochm, size = 1000)
+
+# Run progress: 33.33% complete, ETA 00:03:31
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 7.576 us/op
+# Warmup Iteration   2: 6.740 us/op
+# Warmup Iteration   3: 6.263 us/op
+Iteration   1: 6.269 us/op
+Iteration   2: 6.312 us/op
+Iteration   3: 6.286 us/op
+
+# Run progress: 35.42% complete, ETA 00:03:24
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 6.878 us/op
+# Warmup Iteration   2: 6.593 us/op
+# Warmup Iteration   3: 6.330 us/op
+Iteration   1: 6.266 us/op
+Iteration   2: 6.246 us/op
+Iteration   3: 6.273 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.iterateEntrySet":
+  6.275 ±(99.9%) 0.062 us/op [Average]
+  (min, avg, max) = (6.246, 6.275, 6.312), stdev = 0.022
+  CI (99.9%): [6.213, 6.338] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.iterateEntrySet
+# Parameters: (impl = ochm, size = 1000000)
+
+# Run progress: 37.50% complete, ETA 00:03:17
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 13323.166 us/op
+# Warmup Iteration   2: 12794.727 us/op
+# Warmup Iteration   3: 12815.200 us/op
+Iteration   1: 12738.313 us/op
+Iteration   2: 12700.081 us/op
+Iteration   3: 12964.844 us/op
+
+# Run progress: 39.58% complete, ETA 00:03:11
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 13678.410 us/op
+# Warmup Iteration   2: 12959.302 us/op
+# Warmup Iteration   3: 12986.535 us/op
+Iteration   1: 13106.332 us/op
+Iteration   2: 12950.795 us/op
+Iteration   3: 12916.471 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.iterateEntrySet":
+  12896.139 ±(99.9%) 426.476 us/op [Average]
+  (min, avg, max) = (12700.081, 12896.139, 13106.332), stdev = 152.086
+  CI (99.9%): [12469.663, 13322.616] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.iterateEntrySet
+# Parameters: (impl = ochmTtl, size = 1000)
+
+# Run progress: 41.67% complete, ETA 00:03:04
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 6.992 us/op
+# Warmup Iteration   2: 7.542 us/op
+# Warmup Iteration   3: 7.891 us/op
+Iteration   1: 7.986 us/op
+Iteration   2: 7.999 us/op
+Iteration   3: 7.881 us/op
+
+# Run progress: 43.75% complete, ETA 00:02:57
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 6.944 us/op
+# Warmup Iteration   2: 7.619 us/op
+# Warmup Iteration   3: 8.087 us/op
+Iteration   1: 8.789 us/op
+Iteration   2: 8.937 us/op
+Iteration   3: 8.997 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.iterateEntrySet":
+  8.432 ±(99.9%) 1.480 us/op [Average]
+  (min, avg, max) = (7.881, 8.432, 8.997), stdev = 0.528
+  CI (99.9%): [6.952, 9.911] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.iterateEntrySet
+# Parameters: (impl = ochmTtl, size = 1000000)
+
+# Run progress: 45.83% complete, ETA 00:02:51
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 22304.653 us/op
+# Warmup Iteration   2: 21308.309 us/op
+# Warmup Iteration   3: 21478.684 us/op
+Iteration   1: 21179.939 us/op
+Iteration   2: 20977.433 us/op
+Iteration   3: 21331.018 us/op
+
+# Run progress: 47.92% complete, ETA 00:02:44
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 17844.760 us/op
+# Warmup Iteration   2: 16047.129 us/op
+# Warmup Iteration   3: 15785.251 us/op
+Iteration   1: 15900.228 us/op
+Iteration   2: 15962.852 us/op
+Iteration   3: 16050.407 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.iterateEntrySet":
+  18566.979 ±(99.9%) 7981.243 us/op [Average]
+  (min, avg, max) = (15900.228, 18566.979, 21331.018), stdev = 2846.188
+  CI (99.9%): [10585.737, 26548.222] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.iterateValues
+# Parameters: (impl = jdk, size = 1000)
+
+# Run progress: 50.00% complete, ETA 00:02:38
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 6.572 us/op
+# Warmup Iteration   2: 6.705 us/op
+# Warmup Iteration   3: 6.565 us/op
+Iteration   1: 6.563 us/op
+Iteration   2: 6.530 us/op
+Iteration   3: 6.473 us/op
+
+# Run progress: 52.08% complete, ETA 00:02:32
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 6.698 us/op
+# Warmup Iteration   2: 6.698 us/op
+# Warmup Iteration   3: 6.476 us/op
+Iteration   1: 6.465 us/op
+Iteration   2: 6.392 us/op
+Iteration   3: 6.350 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.iterateValues":
+  6.462 ±(99.9%) 0.225 us/op [Average]
+  (min, avg, max) = (6.350, 6.462, 6.563), stdev = 0.080
+  CI (99.9%): [6.237, 6.688] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.iterateValues
+# Parameters: (impl = jdk, size = 1000000)
+
+# Run progress: 54.17% complete, ETA 00:02:25
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 12189.921 us/op
+# Warmup Iteration   2: 11962.925 us/op
+# Warmup Iteration   3: 11678.263 us/op
+Iteration   1: 11162.461 us/op
+Iteration   2: 11125.685 us/op
+Iteration   3: 11217.231 us/op
+
+# Run progress: 56.25% complete, ETA 00:02:18
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 12064.517 us/op
+# Warmup Iteration   2: 11882.348 us/op
+# Warmup Iteration   3: 11817.964 us/op
+Iteration   1: 11885.977 us/op
+Iteration   2: 11800.637 us/op
+Iteration   3: 12032.669 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.iterateValues":
+  11537.443 ±(99.9%) 1155.303 us/op [Average]
+  (min, avg, max) = (11125.685, 11537.443, 12032.669), stdev = 411.992
+  CI (99.9%): [10382.141, 12692.746] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.iterateValues
+# Parameters: (impl = ochm, size = 1000)
+
+# Run progress: 58.33% complete, ETA 00:02:12
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 5.410 us/op
+# Warmup Iteration   2: 5.534 us/op
+# Warmup Iteration   3: 5.401 us/op
+Iteration   1: 5.376 us/op
+Iteration   2: 5.364 us/op
+Iteration   3: 5.382 us/op
+
+# Run progress: 60.42% complete, ETA 00:02:05
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 7.420 us/op
+# Warmup Iteration   2: 6.844 us/op
+# Warmup Iteration   3: 6.661 us/op
+Iteration   1: 6.672 us/op
+Iteration   2: 6.667 us/op
+Iteration   3: 6.613 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.iterateValues":
+  6.012 ±(99.9%) 1.961 us/op [Average]
+  (min, avg, max) = (5.364, 6.012, 6.672), stdev = 0.699
+  CI (99.9%): [4.051, 7.973] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.iterateValues
+# Parameters: (impl = ochm, size = 1000000)
+
+# Run progress: 62.50% complete, ETA 00:01:59
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 13386.130 us/op
+# Warmup Iteration   2: 12985.754 us/op
+# Warmup Iteration   3: 12743.694 us/op
+Iteration   1: 12739.417 us/op
+Iteration   2: 12676.609 us/op
+Iteration   3: 12838.019 us/op
+
+# Run progress: 64.58% complete, ETA 00:01:52
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 13270.286 us/op
+# Warmup Iteration   2: 12684.374 us/op
+# Warmup Iteration   3: 12678.040 us/op
+Iteration   1: 12612.078 us/op
+Iteration   2: 12662.087 us/op
+Iteration   3: 12696.269 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.iterateValues":
+  12704.080 ±(99.9%) 218.049 us/op [Average]
+  (min, avg, max) = (12612.078, 12704.080, 12838.019), stdev = 77.758
+  CI (99.9%): [12486.031, 12922.129] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.iterateValues
+# Parameters: (impl = ochmTtl, size = 1000)
+
+# Run progress: 66.67% complete, ETA 00:01:45
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 6.706 us/op
+# Warmup Iteration   2: 6.867 us/op
+# Warmup Iteration   3: 8.168 us/op
+Iteration   1: 8.325 us/op
+Iteration   2: 8.286 us/op
+Iteration   3: 8.195 us/op
+
+# Run progress: 68.75% complete, ETA 00:01:39
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 7.059 us/op
+# Warmup Iteration   2: 7.236 us/op
+# Warmup Iteration   3: 8.141 us/op
+Iteration   1: 8.137 us/op
+Iteration   2: 8.109 us/op
+Iteration   3: 8.158 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.iterateValues":
+  8.202 ±(99.9%) 0.242 us/op [Average]
+  (min, avg, max) = (8.109, 8.202, 8.325), stdev = 0.086
+  CI (99.9%): [7.960, 8.444] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.iterateValues
+# Parameters: (impl = ochmTtl, size = 1000000)
+
+# Run progress: 70.83% complete, ETA 00:01:32
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 22936.298 us/op
+# Warmup Iteration   2: 22301.195 us/op
+# Warmup Iteration   3: 21928.919 us/op
+Iteration   1: 21880.571 us/op
+Iteration   2: 22026.972 us/op
+Iteration   3: 22496.075 us/op
+
+# Run progress: 72.92% complete, ETA 00:01:26
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 21914.749 us/op
+# Warmup Iteration   2: 20941.568 us/op
+# Warmup Iteration   3: 21312.467 us/op
+Iteration   1: 21272.547 us/op
+Iteration   2: 20951.786 us/op
+Iteration   3: 20772.726 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.iterateValues":
+  21566.780 ±(99.9%) 1889.091 us/op [Average]
+  (min, avg, max) = (20772.726, 21566.780, 22496.075), stdev = 673.668
+  CI (99.9%): [19677.689, 23455.870] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.reduceValuesSequential
+# Parameters: (impl = jdk, size = 1000)
+
+# Run progress: 75.00% complete, ETA 00:01:19
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 11.340 us/op
+# Warmup Iteration   2: 9.149 us/op
+# Warmup Iteration   3: 9.714 us/op
+Iteration   1: 9.172 us/op
+Iteration   2: 9.218 us/op
+Iteration   3: 9.363 us/op
+
+# Run progress: 77.08% complete, ETA 00:01:13
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 11.339 us/op
+# Warmup Iteration   2: 9.204 us/op
+# Warmup Iteration   3: 9.233 us/op
+Iteration   1: 9.448 us/op
+Iteration   2: 9.375 us/op
+Iteration   3: 9.346 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.reduceValuesSequential":
+  9.320 ±(99.9%) 0.292 us/op [Average]
+  (min, avg, max) = (9.172, 9.320, 9.448), stdev = 0.104
+  CI (99.9%): [9.028, 9.613] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.reduceValuesSequential
+# Parameters: (impl = jdk, size = 1000000)
+
+# Run progress: 79.17% complete, ETA 00:01:06
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 14353.287 us/op
+# Warmup Iteration   2: 14135.221 us/op
+# Warmup Iteration   3: 14269.318 us/op
+Iteration   1: 14465.604 us/op
+Iteration   2: 13999.993 us/op
+Iteration   3: 13862.045 us/op
+
+# Run progress: 81.25% complete, ETA 00:00:59
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 14338.672 us/op
+# Warmup Iteration   2: 13855.130 us/op
+# Warmup Iteration   3: 14020.905 us/op
+Iteration   1: 13505.318 us/op
+Iteration   2: 14042.905 us/op
+Iteration   3: 14121.645 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.reduceValuesSequential":
+  13999.585 ±(99.9%) 884.245 us/op [Average]
+  (min, avg, max) = (13505.318, 13999.585, 14465.604), stdev = 315.330
+  CI (99.9%): [13115.341, 14883.830] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.reduceValuesSequential
+# Parameters: (impl = ochm, size = 1000)
+
+# Run progress: 83.33% complete, ETA 00:00:53
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 11.342 us/op
+# Warmup Iteration   2: 10.028 us/op
+# Warmup Iteration   3: 9.055 us/op
+Iteration   1: 9.067 us/op
+Iteration   2: 8.874 us/op
+Iteration   3: 8.916 us/op
+
+# Run progress: 85.42% complete, ETA 00:00:46
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 11.134 us/op
+# Warmup Iteration   2: 9.926 us/op
+# Warmup Iteration   3: 9.108 us/op
+Iteration   1: 8.947 us/op
+Iteration   2: 9.038 us/op
+Iteration   3: 8.990 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.reduceValuesSequential":
+  8.972 ±(99.9%) 0.205 us/op [Average]
+  (min, avg, max) = (8.874, 8.972, 9.067), stdev = 0.073
+  CI (99.9%): [8.767, 9.177] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.reduceValuesSequential
+# Parameters: (impl = ochm, size = 1000000)
+
+# Run progress: 87.50% complete, ETA 00:00:39
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 14557.432 us/op
+# Warmup Iteration   2: 14023.093 us/op
+# Warmup Iteration   3: 13993.814 us/op
+Iteration   1: 13923.337 us/op
+Iteration   2: 13794.274 us/op
+Iteration   3: 13822.312 us/op
+
+# Run progress: 89.58% complete, ETA 00:00:33
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 14210.111 us/op
+# Warmup Iteration   2: 13075.968 us/op
+# Warmup Iteration   3: 13073.055 us/op
+Iteration   1: 13247.622 us/op
+Iteration   2: 13380.753 us/op
+Iteration   3: 13289.301 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.reduceValuesSequential":
+  13576.266 ±(99.9%) 847.872 us/op [Average]
+  (min, avg, max) = (13247.622, 13576.266, 13923.337), stdev = 302.359
+  CI (99.9%): [12728.395, 14424.138] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.reduceValuesSequential
+# Parameters: (impl = ochmTtl, size = 1000)
+
+# Run progress: 91.67% complete, ETA 00:00:26
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 12.552 us/op
+# Warmup Iteration   2: 12.484 us/op
+# Warmup Iteration   3: 12.187 us/op
+Iteration   1: 12.109 us/op
+Iteration   2: 12.084 us/op
+Iteration   3: 12.121 us/op
+
+# Run progress: 93.75% complete, ETA 00:00:19
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 12.407 us/op
+# Warmup Iteration   2: 12.443 us/op
+# Warmup Iteration   3: 12.194 us/op
+Iteration   1: 12.049 us/op
+Iteration   2: 12.069 us/op
+Iteration   3: 12.022 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.reduceValuesSequential":
+  12.076 ±(99.9%) 0.104 us/op [Average]
+  (min, avg, max) = (12.022, 12.076, 12.121), stdev = 0.037
+  CI (99.9%): [11.971, 12.180] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5.0.3, Java HotSpot(TM) 64-Bit Server VM, 25.0.5.0.3+1-LTS-2
+# VM invoker: /opt/java/jdk-25.0.5.0.3/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.util=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports=java.base/jdk.internal.access=ALL-UNNAMED --add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-exports java.base/jdk.internal.util=ALL-UNNAMED --add-exports java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-exports java.base/jdk.internal.access=ALL-UNNAMED -Xms2g -Xmx2g -XX:+AlwaysPreTouch
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 1 s each
+# Measurement: 3 iterations, 1 s each
+# Timeout: 5 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: org.ochm.bench.IterationBenchmark.reduceValuesSequential
+# Parameters: (impl = ochmTtl, size = 1000000)
+
+# Run progress: 95.83% complete, ETA 00:00:13
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 24425.638 us/op
+# Warmup Iteration   2: 23769.243 us/op
+# Warmup Iteration   3: 23677.781 us/op
+Iteration   1: 23678.583 us/op
+Iteration   2: 23715.007 us/op
+Iteration   3: 23723.918 us/op
+
+# Run progress: 97.92% complete, ETA 00:00:06
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/switch/.m2/repository/org/openjdk/jmh/jmh-core/1.37/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 24030.838 us/op
+# Warmup Iteration   2: 23300.196 us/op
+# Warmup Iteration   3: 23303.106 us/op
+Iteration   1: 23312.935 us/op
+Iteration   2: 23256.719 us/op
+Iteration   3: 23192.152 us/op
+
+
+Result "org.ochm.bench.IterationBenchmark.reduceValuesSequential":
+  23479.886 ±(99.9%) 703.601 us/op [Average]
+  (min, avg, max) = (23192.152, 23479.886, 23723.918), stdev = 250.911
+  CI (99.9%): [22776.285, 24183.487] (assumes normal distribution)
+
+
+# Run complete. Total time: 00:05:19
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+NOTE: Current JVM experimentally supports Compiler Blackholes, and they are in use. Please exercise
+extra caution when trusting the results, look into the generated code to check the benchmark still
+works, and factor in a small probability of new VM bugs. Additionally, while comparisons between
+different JVMs are already problematic, the performance difference caused by different Blackhole
+modes can be very significant. Please make sure you use the consistent Blackhole mode for comparisons.
+
+Benchmark                                   (impl)   (size)  Mode  Cnt      Score      Error  Units
+IterationBenchmark.forEachBiConsumer           jdk     1000  avgt    6      6.093 ±    0.849  us/op
+IterationBenchmark.forEachBiConsumer           jdk  1000000  avgt    6  11159.165 ±  186.519  us/op
+IterationBenchmark.forEachBiConsumer          ochm     1000  avgt    6      6.360 ±    0.465  us/op
+IterationBenchmark.forEachBiConsumer          ochm  1000000  avgt    6  12386.698 ± 1064.387  us/op
+IterationBenchmark.forEachBiConsumer       ochmTtl     1000  avgt    6      7.398 ±    0.946  us/op
+IterationBenchmark.forEachBiConsumer       ochmTtl  1000000  avgt    6  20490.402 ± 4521.543  us/op
+IterationBenchmark.iterateEntrySet             jdk     1000  avgt    6      8.569 ±    0.970  us/op
+IterationBenchmark.iterateEntrySet             jdk  1000000  avgt    6  13153.672 ± 1145.855  us/op
+IterationBenchmark.iterateEntrySet            ochm     1000  avgt    6      6.275 ±    0.062  us/op
+IterationBenchmark.iterateEntrySet            ochm  1000000  avgt    6  12896.139 ±  426.476  us/op
+IterationBenchmark.iterateEntrySet         ochmTtl     1000  avgt    6      8.432 ±    1.480  us/op
+IterationBenchmark.iterateEntrySet         ochmTtl  1000000  avgt    6  18566.979 ± 7981.243  us/op
+IterationBenchmark.iterateValues               jdk     1000  avgt    6      6.462 ±    0.225  us/op
+IterationBenchmark.iterateValues               jdk  1000000  avgt    6  11537.443 ± 1155.303  us/op
+IterationBenchmark.iterateValues              ochm     1000  avgt    6      6.012 ±    1.961  us/op
+IterationBenchmark.iterateValues              ochm  1000000  avgt    6  12704.080 ±  218.049  us/op
+IterationBenchmark.iterateValues           ochmTtl     1000  avgt    6      8.202 ±    0.242  us/op
+IterationBenchmark.iterateValues           ochmTtl  1000000  avgt    6  21566.780 ± 1889.091  us/op
+IterationBenchmark.reduceValuesSequential      jdk     1000  avgt    6      9.320 ±    0.292  us/op
+IterationBenchmark.reduceValuesSequential      jdk  1000000  avgt    6  13999.585 ±  884.245  us/op
+IterationBenchmark.reduceValuesSequential     ochm     1000  avgt    6      8.972 ±    0.205  us/op
+IterationBenchmark.reduceValuesSequential     ochm  1000000  avgt    6  13576.266 ±  847.872  us/op
+IterationBenchmark.reduceValuesSequential  ochmTtl     1000  avgt    6     12.076 ±    0.104  us/op
+IterationBenchmark.reduceValuesSequential  ochmTtl  1000000  avgt    6  23479.886 ±  703.601  us/op
+
+Benchmark result is saved to target/jmh-results/results-20261205-100915.json
+
+==== ConcurrentHashMap comparison  (JVM: Java HotSpot(TM) 64-Bit Server VM 25.0.5.0.3+1-LTS-2, CPUs: 16) ====
+key-type profile pollution: off
+thrpt (ops/us): HIGHER is better; avgt (us/op, ms/op): LOWER is better
+delta: each column vs jdk; positive = faster than jdk; '~' = difference within combined 99.9% error
+
+Benchmark                                          Params        Thr Mode  Unit                            jdk                     ochm       delta
+IterationBenchmark.forEachBiConsumer               size=1000000    1 avgt  us/op           11159.165 ± 186.519     12386.698 ± 1064.387     -9.9% ~
+IterationBenchmark.forEachBiConsumer               size=1000       1 avgt  us/op                 6.093 ± 0.849            6.360 ± 0.465     -4.2% ~
+IterationBenchmark.iterateEntrySet                 size=1000000    1 avgt  us/op          13153.672 ± 1145.855      12896.139 ± 426.476     +2.0% ~
+IterationBenchmark.iterateEntrySet                 size=1000       1 avgt  us/op                 8.569 ± 0.970            6.275 ± 0.062      +36.5%
+IterationBenchmark.iterateValues                   size=1000000    1 avgt  us/op          11537.443 ± 1155.303      12704.080 ± 218.049     -9.2% ~
+IterationBenchmark.iterateValues                   size=1000       1 avgt  us/op                 6.462 ± 0.225            6.012 ± 1.961     +7.5% ~
+IterationBenchmark.reduceValuesSequential          size=1000000    1 avgt  us/op           13999.585 ± 884.245      13576.266 ± 847.872     +3.1% ~
+IterationBenchmark.reduceValuesSequential          size=1000       1 avgt  us/op                 9.320 ± 0.292            8.972 ± 0.205     +3.9% ~
+
+CSV:  /tmp/claude-11001/-home-switch-develop-scm-git-java-research/10dc49d5-861a-48f7-8519-5d65da6de8e9/scratchpad/before/ochm-tests-jmh/target/jmh-results/comparison-20261205-100915.csv
+JSON: /tmp/claude-11001/-home-switch-develop-scm-git-java-research/10dc49d5-861a-48f7-8519-5d65da6de8e9/scratchpad/before/ochm-tests-jmh/target/jmh-results/results-20261205-100915*.json

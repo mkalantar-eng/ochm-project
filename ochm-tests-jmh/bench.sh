@@ -7,6 +7,8 @@
 #   ./bench.sh -p size=1000 -prof gc   # any JMH option is passed through
 #   ./bench.sh --no-contended-variant  # skip the extra ochm run with -XX:-RestrictContended
 #   ./bench.sh --pollute               # warm both maps up with mixed key types (fair JIT type profiles)
+#   ./bench.sh IterationBenchmark -jvmArgsAppend "-Dbench.keys=scrambled -Dbench.gcAfterSetup=true"
+#                                      # iteration with random key order and/or a compacted heap
 #   ./bench.sh -l                      # list benchmarks
 #
 # Cache comparison (ours vs Caffeine 3.3.1 vs Coherence CE 26.1 LocalCache):

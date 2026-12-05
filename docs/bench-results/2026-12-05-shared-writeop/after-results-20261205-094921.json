@@ -1,0 +1,1780 @@
+[
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.forEachBiConsumer",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "jdk",
+            "size" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 6.878563863587491,
+            "scoreError" : 0.5766081248725491,
+            "scoreConfidence" : [
+                6.301955738714942,
+                7.45517198846004
+            ],
+            "scorePercentiles" : {
+                "0.0" : 6.474657108273081,
+                "50.0" : 6.938666426770821,
+                "90.0" : 7.0301246362550085,
+                "95.0" : 7.0301246362550085,
+                "99.0" : 7.0301246362550085,
+                "99.9" : 7.0301246362550085,
+                "99.99" : 7.0301246362550085,
+                "99.999" : 7.0301246362550085,
+                "99.9999" : 7.0301246362550085,
+                "100.0" : 7.0301246362550085
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    7.0301246362550085,
+                    7.007927838229833,
+                    6.881340745225384
+                ],
+                [
+                    6.964429299540454,
+                    6.912903554001189,
+                    6.474657108273081
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.forEachBiConsumer",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "jdk",
+            "size" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 94507.65659570706,
+            "scoreError" : 16386.265154863057,
+            "scoreConfidence" : [
+                78121.391440844,
+                110893.92175057011
+            ],
+            "scorePercentiles" : {
+                "0.0" : 86740.27808333334,
+                "50.0" : 94407.31368181818,
+                "90.0" : 101828.6984,
+                "95.0" : 101828.6984,
+                "99.0" : 101828.6984,
+                "99.9" : 101828.6984,
+                "99.99" : 101828.6984,
+                "99.999" : 101828.6984,
+                "99.9999" : 101828.6984,
+                "100.0" : 101828.6984
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    90484.627,
+                    101828.6984,
+                    99177.70872727272
+                ],
+                [
+                    97472.30536363636,
+                    91342.322,
+                    86740.27808333334
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.forEachBiConsumer",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochm",
+            "size" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 7.295966389749258,
+            "scoreError" : 1.2405011555569299,
+            "scoreConfidence" : [
+                6.055465234192328,
+                8.536467545306188
+            ],
+            "scorePercentiles" : {
+                "0.0" : 6.72337481177736,
+                "50.0" : 7.3927283023471535,
+                "90.0" : 7.692365490352894,
+                "95.0" : 7.692365490352894,
+                "99.0" : 7.692365490352894,
+                "99.9" : 7.692365490352894,
+                "99.99" : 7.692365490352894,
+                "99.999" : 7.692365490352894,
+                "99.9999" : 7.692365490352894,
+                "100.0" : 7.692365490352894
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    6.72337481177736,
+                    6.894129214141456,
+                    7.1051176604298965
+                ],
+                [
+                    7.692365490352894,
+                    7.68033894426441,
+                    7.680472217529526
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.forEachBiConsumer",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochm",
+            "size" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 83726.20241996892,
+            "scoreError" : 17336.83475918303,
+            "scoreConfidence" : [
+                66389.36766078588,
+                101063.03717915196
+            ],
+            "scorePercentiles" : {
+                "0.0" : 78146.48107692308,
+                "50.0" : 80539.8311923077,
+                "90.0" : 93752.13554545454,
+                "95.0" : 93752.13554545454,
+                "99.0" : 93752.13554545454,
+                "99.9" : 93752.13554545454,
+                "99.99" : 93752.13554545454,
+                "99.999" : 93752.13554545454,
+                "99.9999" : 93752.13554545454,
+                "100.0" : 93752.13554545454
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    78146.48107692308,
+                    80699.96584615385,
+                    80379.69653846153
+                ],
+                [
+                    89005.12766666667,
+                    80373.80784615384,
+                    93752.13554545454
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.forEachBiConsumer",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochmTtl",
+            "size" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 7.128388403587934,
+            "scoreError" : 0.1259570495799144,
+            "scoreConfidence" : [
+                7.00243135400802,
+                7.254345453167848
+            ],
+            "scorePercentiles" : {
+                "0.0" : 7.077009403656742,
+                "50.0" : 7.1228738042224204,
+                "90.0" : 7.199061001065269,
+                "95.0" : 7.199061001065269,
+                "99.0" : 7.199061001065269,
+                "99.9" : 7.199061001065269,
+                "99.99" : 7.199061001065269,
+                "99.999" : 7.199061001065269,
+                "99.9999" : 7.199061001065269,
+                "100.0" : 7.199061001065269
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    7.154175746044462,
+                    7.199061001065269,
+                    7.139728483014127
+                ],
+                [
+                    7.077009403656742,
+                    7.094336662316291,
+                    7.106019125430713
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.forEachBiConsumer",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochmTtl",
+            "size" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 117268.35799120372,
+            "scoreError" : 19554.857160762458,
+            "scoreConfidence" : [
+                97713.50083044126,
+                136823.21515196617
+            ],
+            "scorePercentiles" : {
+                "0.0" : 105030.4846,
+                "50.0" : 118845.12444444445,
+                "90.0" : 125493.747125,
+                "95.0" : 125493.747125,
+                "99.0" : 125493.747125,
+                "99.9" : 125493.747125,
+                "99.99" : 125493.747125,
+                "99.999" : 125493.747125,
+                "99.9999" : 125493.747125,
+                "100.0" : 125493.747125
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    105030.4846,
+                    114682.877,
+                    125493.747125
+                ],
+                [
+                    120712.79033333334,
+                    117796.01233333333,
+                    119894.23655555556
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.iterateEntrySet",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "jdk",
+            "size" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 8.144041375662688,
+            "scoreError" : 0.7974611560269488,
+            "scoreConfidence" : [
+                7.346580219635739,
+                8.941502531689636
+            ],
+            "scorePercentiles" : {
+                "0.0" : 7.592030303490367,
+                "50.0" : 8.268875249343042,
+                "90.0" : 8.344596078922121,
+                "95.0" : 8.344596078922121,
+                "99.0" : 8.344596078922121,
+                "99.9" : 8.344596078922121,
+                "99.99" : 8.344596078922121,
+                "99.999" : 8.344596078922121,
+                "99.9999" : 8.344596078922121,
+                "100.0" : 8.344596078922121
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    8.251844673250336,
+                    8.30100312059092,
+                    8.285905825435748
+                ],
+                [
+                    7.592030303490367,
+                    8.088868252286641,
+                    8.344596078922121
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.iterateEntrySet",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "jdk",
+            "size" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 82964.6432542735,
+            "scoreError" : 8338.170434957923,
+            "scoreConfidence" : [
+                74626.47281931558,
+                91302.81368923142
+            ],
+            "scorePercentiles" : {
+                "0.0" : 79050.56246153846,
+                "50.0" : 83207.72000641025,
+                "90.0" : 85856.18483333333,
+                "95.0" : 85856.18483333333,
+                "99.0" : 85856.18483333333,
+                "99.9" : 85856.18483333333,
+                "99.99" : 85856.18483333333,
+                "99.999" : 85856.18483333333,
+                "99.9999" : 85856.18483333333,
+                "100.0" : 85856.18483333333
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    85856.18483333333,
+                    81216.97084615384,
+                    79050.56246153846
+                ],
+                [
+                    85198.46916666666,
+                    80749.04438461538,
+                    85716.62783333333
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.iterateEntrySet",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochm",
+            "size" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 7.480288702185898,
+            "scoreError" : 0.5486963668491528,
+            "scoreConfidence" : [
+                6.931592335336745,
+                8.02898506903505
+            ],
+            "scorePercentiles" : {
+                "0.0" : 7.089333123055223,
+                "50.0" : 7.539974890839837,
+                "90.0" : 7.635924511592753,
+                "95.0" : 7.635924511592753,
+                "99.0" : 7.635924511592753,
+                "99.9" : 7.635924511592753,
+                "99.99" : 7.635924511592753,
+                "99.999" : 7.635924511592753,
+                "99.9999" : 7.635924511592753,
+                "100.0" : 7.635924511592753
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    7.553878335635724,
+                    7.635924511592753,
+                    7.522646461152015
+                ],
+                [
+                    7.536020102016983,
+                    7.543929679662692,
+                    7.089333123055223
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.iterateEntrySet",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochm",
+            "size" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 74522.0046605006,
+            "scoreError" : 10621.754686482038,
+            "scoreConfidence" : [
+                63900.24997401857,
+                85143.75934698264
+            ],
+            "scorePercentiles" : {
+                "0.0" : 70128.71286666667,
+                "50.0" : 74713.83637637363,
+                "90.0" : 78776.52661538462,
+                "95.0" : 78776.52661538462,
+                "99.0" : 78776.52661538462,
+                "99.9" : 78776.52661538462,
+                "99.99" : 78776.52661538462,
+                "99.999" : 78776.52661538462,
+                "99.9999" : 78776.52661538462,
+                "100.0" : 78776.52661538462
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    77649.47146153846,
+                    78776.52661538462,
+                    77273.96053846154
+                ],
+                [
+                    72153.71221428571,
+                    71149.64426666667,
+                    70128.71286666667
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.iterateEntrySet",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochmTtl",
+            "size" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 8.147111463271736,
+            "scoreError" : 0.06705990081463827,
+            "scoreConfidence" : [
+                8.080051562457099,
+                8.214171364086374
+            ],
+            "scorePercentiles" : {
+                "0.0" : 8.117429682110714,
+                "50.0" : 8.14534317123036,
+                "90.0" : 8.174368824524555,
+                "95.0" : 8.174368824524555,
+                "99.0" : 8.174368824524555,
+                "99.9" : 8.174368824524555,
+                "99.99" : 8.174368824524555,
+                "99.999" : 8.174368824524555,
+                "99.9999" : 8.174368824524555,
+                "100.0" : 8.174368824524555
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    8.131636221727183,
+                    8.12965067017809,
+                    8.117429682110714
+                ],
+                [
+                    8.170533260356335,
+                    8.174368824524555,
+                    8.159050120733538
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.iterateEntrySet",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochmTtl",
+            "size" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 90748.48912373737,
+            "scoreError" : 4473.646492109804,
+            "scoreConfidence" : [
+                86274.84263162756,
+                95222.13561584718
+            ],
+            "scorePercentiles" : {
+                "0.0" : 88690.95491666667,
+                "50.0" : 91344.5448181818,
+                "90.0" : 92502.94545454545,
+                "95.0" : 92502.94545454545,
+                "99.0" : 92502.94545454545,
+                "99.9" : 92502.94545454545,
+                "99.99" : 92502.94545454545,
+                "99.999" : 92502.94545454545,
+                "99.9999" : 92502.94545454545,
+                "100.0" : 92502.94545454545
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    92502.94545454545,
+                    88874.89091666667,
+                    88690.95491666667
+                ],
+                [
+                    91010.05372727272,
+                    91733.05381818181,
+                    91679.0359090909
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.iterateValues",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "jdk",
+            "size" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 6.484275163176171,
+            "scoreError" : 0.12456644334628401,
+            "scoreConfidence" : [
+                6.359708719829887,
+                6.6088416065224544
+            ],
+            "scorePercentiles" : {
+                "0.0" : 6.423766715690367,
+                "50.0" : 6.492619993389397,
+                "90.0" : 6.54051179336276,
+                "95.0" : 6.54051179336276,
+                "99.0" : 6.54051179336276,
+                "99.9" : 6.54051179336276,
+                "99.99" : 6.54051179336276,
+                "99.999" : 6.54051179336276,
+                "99.9999" : 6.54051179336276,
+                "100.0" : 6.54051179336276
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    6.476255670450204,
+                    6.511908546468861,
+                    6.508984316328589
+                ],
+                [
+                    6.423766715690367,
+                    6.54051179336276,
+                    6.444223936756245
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.iterateValues",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "jdk",
+            "size" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 81106.20973076923,
+            "scoreError" : 1246.975583039545,
+            "scoreConfidence" : [
+                79859.23414772969,
+                82353.18531380878
+            ],
+            "scorePercentiles" : {
+                "0.0" : 80657.47476923077,
+                "50.0" : 80928.46957692309,
+                "90.0" : 81840.37084615385,
+                "95.0" : 81840.37084615385,
+                "99.0" : 81840.37084615385,
+                "99.9" : 81840.37084615385,
+                "99.99" : 81840.37084615385,
+                "99.999" : 81840.37084615385,
+                "99.9999" : 81840.37084615385,
+                "100.0" : 81840.37084615385
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    80657.47476923077,
+                    80843.3193076923,
+                    81840.37084615385
+                ],
+                [
+                    80979.53276923078,
+                    81439.15430769231,
+                    80877.40638461539
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.iterateValues",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochm",
+            "size" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 6.991502086849036,
+            "scoreError" : 0.8759999864092296,
+            "scoreConfidence" : [
+                6.115502100439807,
+                7.867502073258265
+            ],
+            "scorePercentiles" : {
+                "0.0" : 6.741828907103089,
+                "50.0" : 6.916335807410329,
+                "90.0" : 7.579935434491016,
+                "95.0" : 7.579935434491016,
+                "99.0" : 7.579935434491016,
+                "99.9" : 7.579935434491016,
+                "99.99" : 7.579935434491016,
+                "99.999" : 7.579935434491016,
+                "99.9999" : 7.579935434491016,
+                "100.0" : 7.579935434491016
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    7.579935434491016,
+                    6.878712954429788,
+                    6.7432366912974295
+                ],
+                [
+                    6.95395866039087,
+                    6.741828907103089,
+                    7.051339873382025
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.iterateValues",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochm",
+            "size" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 81286.5960128205,
+            "scoreError" : 2608.566574071044,
+            "scoreConfidence" : [
+                78678.02943874947,
+                83895.16258689154
+            ],
+            "scorePercentiles" : {
+                "0.0" : 80123.71761538461,
+                "50.0" : 81355.72242307692,
+                "90.0" : 82376.408,
+                "95.0" : 82376.408,
+                "99.0" : 82376.408,
+                "99.9" : 82376.408,
+                "99.99" : 82376.408,
+                "99.999" : 82376.408,
+                "99.9999" : 82376.408,
+                "100.0" : 82376.408
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    82376.408,
+                    81930.91423076922,
+                    80780.53061538462
+                ],
+                [
+                    80123.71761538461,
+                    80507.88523076923,
+                    82000.12038461538
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.iterateValues",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochmTtl",
+            "size" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 7.770092061584422,
+            "scoreError" : 0.1595643413695576,
+            "scoreConfidence" : [
+                7.610527720214864,
+                7.92965640295398
+            ],
+            "scorePercentiles" : {
+                "0.0" : 7.688289516972082,
+                "50.0" : 7.772083398433567,
+                "90.0" : 7.8520290843721545,
+                "95.0" : 7.8520290843721545,
+                "99.0" : 7.8520290843721545,
+                "99.9" : 7.8520290843721545,
+                "99.99" : 7.8520290843721545,
+                "99.999" : 7.8520290843721545,
+                "99.9999" : 7.8520290843721545,
+                "100.0" : 7.8520290843721545
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    7.688289516972082,
+                    7.760903355965082,
+                    7.803512818512335
+                ],
+                [
+                    7.8520290843721545,
+                    7.732554152782824,
+                    7.7832634409020525
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.iterateValues",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochmTtl",
+            "size" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 90123.06008333334,
+            "scoreError" : 2642.04176335713,
+            "scoreConfidence" : [
+                87481.01831997621,
+                92765.10184669048
+            ],
+            "scorePercentiles" : {
+                "0.0" : 88846.19933333334,
+                "50.0" : 90164.56070833333,
+                "90.0" : 91105.51872727273,
+                "95.0" : 91105.51872727273,
+                "99.0" : 91105.51872727273,
+                "99.9" : 91105.51872727273,
+                "99.99" : 91105.51872727273,
+                "99.999" : 91105.51872727273,
+                "99.9999" : 91105.51872727273,
+                "100.0" : 91105.51872727273
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    89373.79175,
+                    88846.19933333334,
+                    89743.1575
+                ],
+                [
+                    91083.72927272727,
+                    91105.51872727273,
+                    90585.96391666666
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.reduceValuesSequential",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "jdk",
+            "size" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 9.754854826786609,
+            "scoreError" : 0.46734046069858926,
+            "scoreConfidence" : [
+                9.28751436608802,
+                10.222195287485198
+            ],
+            "scorePercentiles" : {
+                "0.0" : 9.547841883197465,
+                "50.0" : 9.766933183422827,
+                "90.0" : 9.915586366880799,
+                "95.0" : 9.915586366880799,
+                "99.0" : 9.915586366880799,
+                "99.9" : 9.915586366880799,
+                "99.99" : 9.915586366880799,
+                "99.999" : 9.915586366880799,
+                "99.9999" : 9.915586366880799,
+                "100.0" : 9.915586366880799
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    9.619963752296137,
+                    9.911870591499609,
+                    9.547841883197465
+                ],
+                [
+                    9.915586366880799,
+                    9.883217997490194,
+                    9.65064836935546
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.reduceValuesSequential",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "jdk",
+            "size" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 114744.56407407408,
+            "scoreError" : 2126.1849679841903,
+            "scoreConfidence" : [
+                112618.3791060899,
+                116870.74904205826
+            ],
+            "scorePercentiles" : {
+                "0.0" : 113591.55422222223,
+                "50.0" : 114774.2935,
+                "90.0" : 115630.17711111112,
+                "95.0" : 115630.17711111112,
+                "99.0" : 115630.17711111112,
+                "99.9" : 115630.17711111112,
+                "99.99" : 115630.17711111112,
+                "99.999" : 115630.17711111112,
+                "99.9999" : 115630.17711111112,
+                "100.0" : 115630.17711111112
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    115143.11777777778,
+                    115630.17711111112,
+                    114366.20466666667
+                ],
+                [
+                    113591.55422222223,
+                    115330.86144444444,
+                    114405.46922222222
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.reduceValuesSequential",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochm",
+            "size" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 9.466440964477462,
+            "scoreError" : 1.5608854436793376,
+            "scoreConfidence" : [
+                7.905555520798124,
+                11.0273264081568
+            ],
+            "scorePercentiles" : {
+                "0.0" : 8.93272306867911,
+                "50.0" : 9.339042588191667,
+                "90.0" : 10.130415507079055,
+                "95.0" : 10.130415507079055,
+                "99.0" : 10.130415507079055,
+                "99.9" : 10.130415507079055,
+                "99.99" : 10.130415507079055,
+                "99.999" : 10.130415507079055,
+                "99.9999" : 10.130415507079055,
+                "100.0" : 10.130415507079055
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    9.640233913563112,
+                    10.07725530221358,
+                    10.130415507079055
+                ],
+                [
+                    9.037851262820222,
+                    8.980166732509696,
+                    8.93272306867911
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.reduceValuesSequential",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochm",
+            "size" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 114939.07924074074,
+            "scoreError" : 3983.4277729660184,
+            "scoreConfidence" : [
+                110955.65146777472,
+                118922.50701370677
+            ],
+            "scorePercentiles" : {
+                "0.0" : 113740.81244444444,
+                "50.0" : 114578.20455555555,
+                "90.0" : 117584.00122222223,
+                "95.0" : 117584.00122222223,
+                "99.0" : 117584.00122222223,
+                "99.9" : 117584.00122222223,
+                "99.99" : 117584.00122222223,
+                "99.999" : 117584.00122222223,
+                "99.9999" : 117584.00122222223,
+                "100.0" : 117584.00122222223
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    113740.81244444444,
+                    115021.306,
+                    115185.794
+                ],
+                [
+                    114135.10311111111,
+                    113967.45866666667,
+                    117584.00122222223
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.reduceValuesSequential",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochmTtl",
+            "size" : "1000"
+        },
+        "primaryMetric" : {
+            "score" : 15.148948220008245,
+            "scoreError" : 0.33973779730059367,
+            "scoreConfidence" : [
+                14.809210422707652,
+                15.488686017308838
+            ],
+            "scorePercentiles" : {
+                "0.0" : 14.992754605549143,
+                "50.0" : 15.135249346251118,
+                "90.0" : 15.366670640651405,
+                "95.0" : 15.366670640651405,
+                "99.0" : 15.366670640651405,
+                "99.9" : 15.366670640651405,
+                "99.99" : 15.366670640651405,
+                "99.999" : 15.366670640651405,
+                "99.9999" : 15.366670640651405,
+                "100.0" : 15.366670640651405
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    14.992754605549143,
+                    15.14956565335272,
+                    15.137314119249394
+                ],
+                [
+                    15.366670640651405,
+                    15.13318457325284,
+                    15.114199727993956
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    },
+    {
+        "jmhVersion" : "1.37",
+        "benchmark" : "org.ochm.bench.IterationBenchmark.reduceValuesSequential",
+        "mode" : "avgt",
+        "threads" : 1,
+        "forks" : 2,
+        "jvm" : "/opt/java/jdk-25.0.5.0.3/bin/java",
+        "jvmArgs" : [
+            "--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports=java.base/jdk.internal.access=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.misc=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.util=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.vm.annotation=ALL-UNNAMED",
+            "--add-exports",
+            "java.base/jdk.internal.access=ALL-UNNAMED",
+            "-Xms2g",
+            "-Xmx2g",
+            "-XX:+AlwaysPreTouch",
+            "-Dbench.keys=scrambled"
+        ],
+        "jdkVersion" : "25.0.5.0.3",
+        "vmName" : "Java HotSpot(TM) 64-Bit Server VM",
+        "vmVersion" : "25.0.5.0.3+1-LTS-2",
+        "warmupIterations" : 3,
+        "warmupTime" : "1 s",
+        "warmupBatchSize" : 1,
+        "measurementIterations" : 3,
+        "measurementTime" : "1 s",
+        "measurementBatchSize" : 1,
+        "params" : {
+            "impl" : "ochmTtl",
+            "size" : "1000000"
+        },
+        "primaryMetric" : {
+            "score" : 133114.860375,
+            "scoreError" : 2355.1296997515515,
+            "scoreConfidence" : [
+                130759.73067524844,
+                135469.99007475155
+            ],
+            "scorePercentiles" : {
+                "0.0" : 131962.262875,
+                "50.0" : 133191.78312500002,
+                "90.0" : 134167.435375,
+                "95.0" : 134167.435375,
+                "99.0" : 134167.435375,
+                "99.9" : 134167.435375,
+                "99.99" : 134167.435375,
+                "99.999" : 134167.435375,
+                "99.9999" : 134167.435375,
+                "100.0" : 134167.435375
+            },
+            "scoreUnit" : "us/op",
+            "rawData" : [
+                [
+                    133212.959875,
+                    134167.435375,
+                    133821.52425
+                ],
+                [
+                    133170.606375,
+                    131962.262875,
+                    132354.3735
+                ]
+            ]
+        },
+        "secondaryMetrics" : {
+        }
+    }
+]
+
+

@@ -1492,7 +1492,36 @@ The first run left the `computeIfAbsent` chain mutation alive; the test was tigh
 
 ---
 
-## Appendix: state and open items (updated 2026-12-05)
+## 55. Why iteration over a TTL map was slow; shared `WriteOp` (2026-12-05)
+
+*"why iteration on ttl map is slow"*
+
+**Investigation** (a probe program and a scratch copy of the map with the expiry check switchable):
+- 1M sequential keys, `forEach`, ns per entry: JDK map 14.1, TTL map 40.3, TTL map with the check off 36.2, TTL map after a full GC 17.0. The check costs about 10 %; a GC, which only moves objects, removes most of the gap.
+- JFR allocation profiling: every timed write allocated a `WriteOp` (`beginTimedWrite`) next to its `TimedNode`, so the nodes were spread over about twice the memory with garbage between them.
+- The benchmark's sequential keys exaggerate it: they make every map's traversal an ideal sequential sweep. With scrambled keys the TTL map was about 11 % behind the JDK map.
+- The 2026-12-01 explanation ("the per-entry check loop") was wrong.
+
+*"go ahead"* (fix the allocation, make the benchmark more realistic, correct the docs)
+
+**Fix:** a timed write on a map without listeners reuses an immutable `WriteOp`, cached per thread stripe in each map (`sharedOp`, 16 references apart) while the tick, deadline and `KEEP_TTL` flag match. Safe because every later write to an op happens only when listeners exist; writes with listeners keep their own op (mode D queues it).
+
+**Tests:** new `ExpiryTest.writesInOneTickWithDifferentTtlsKeepTheirOwnDeadlines`. Three mutants fail it: no deadline check, no `KEEP_TTL` check, sharing while listeners exist. 126 unit, 19 sample and 4 stress tests pass.
+
+**Benchmarks** (before = `5596afc` in a scratch worktree; `docs/bench-results/2026-12-05-shared-writeop/`):
+- `IterationBenchmark` gained `-Dbench.keys=scrambled` and `-Dbench.gcAfterSetup=true`. `CompareRunner`'s table now shows the `ochmTtl` and `ochmCache` columns, which it had silently dropped.
+- TTL map, 1M sequential keys, ns per entry (lower is better): `forEach` 20.5 → 14.4, `values` 21.6 → 14.9, `reduceValues` 23.5 → 16.3 (JDK map 11.5 / 11.9 / 15.3): 1.07–1.26× the JDK map, from 1.5–1.9×.
+- After a full GC and with scrambled keys: before = after.
+- Allocation while filling 1M TTL entries: 128 → 57 B per entry (JDK map 49).
+- TTL updates with the default TTL +13–14 % (1 and 4 threads); per-entry TTLs and put+remove unchanged.
+
+**Docs:** architecture §7.3, §15, §16, §17, §18; a correction note in the 2026-12-01 results README.
+
+Committed on request (*"yes"*), with this transcript.
+
+---
+
+## Appendix: state and open items (updated 2026-12-05, §55)
 
 **Repository state:**
 - History is linear. `timednode-sharded` (§52–53) and `max-size` (§54) were fast-forwarded into `master`, which is at `ba987ae`:
@@ -1502,7 +1531,7 @@ The first run left the `computeIfAbsent` chain mutation alive; the test was tigh
 - Remote `cpsremote` has `master`, `timednode-sharded` and `max-size` up to date.
 - Remote `origin` (GitHub): the last fetched `origin/master` is `8c98bcf` (§48). §49 onward is not on `origin` as far as the local refs show; pushing from the 16-CPU VM failed for lack of GitHub credentials.
 - The local branch `backup/before-session-log-removal` (§45) no longer exists.
-- Tests: 148 pass (unit, samples, stress), §54.
+- Tests: 149 pass (126 unit, 19 samples, 4 stress), §55.
 
 **Decisions taken since the previous appendix:**
 - `TimedNode` (item c of §45): done (§52), together with several filing threads (sharded index).
@@ -1512,7 +1541,7 @@ The first run left the `computeIfAbsent` chain mutation alive; the test was tigh
 **Known gaps:**
 - Memory held for removed TTL entries: up to 151–166 B per live entry at peak, against Caffeine's 124 B (§51, §53). The fix that was measured costs 13–15 % throughput and was rejected.
 - Factory-cache hits on TTL entries: about 10 % (0.9 ns) slower than before `TimedNode` at 1K entries; within error at 1M (§53).
-- Iteration over maps with TTL entries: 45–72 % slower than the JDK map (per-entry check loop; not tuned, §53).
+- Iteration over maps with TTL entries: 7–26 % slower than the JDK map at 1M (larger node, per-entry check); `reduceValuesSequential` at 1K 1.5× (§55; was 45–72 %, caused by `WriteOp` garbage between nodes).
 - Standalone maps read the real clock: one `System.nanoTime()` is 22 ns on the VM, so standalone TTL hits run at about a quarter of factory-cache hits (§53).
 - TTL inserts with the maximum size set but no TTL: 34–38 against 36–47 M/s (§54).
 - Mode D under CPU saturation: events are rejected by design (bounded queues, D8) (§40, §50).

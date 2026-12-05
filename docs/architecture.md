@@ -576,6 +576,16 @@ counts as **absent**:
 - **No allocation for plain operations.** `beginWrite` returns `null` for an operation that has no
   deadline and no listener. Otherwise one small `WriteOp` holds the operation's tick, its deadline
   and its events.
+- **No allocation for timed writes without listeners either** (2026-12-05). Such an op is never
+  written after it is created: every later write to an op (events, mode-D lane, a listener's
+  `Error`) happens only when listeners exist. So `sharedOp` caches one immutable op per thread
+  stripe in each map (16 references apart, so stripes do not share a cache line), and reuses it
+  while the tick, the deadline and the `KEEP_TTL` flag match. With a default TTL that is almost
+  every write in a tick; per-entry TTLs that differ per write miss and allocate as before. Writes
+  with listeners always get their own op, which mode D queues as the event item.
+  - **Why it mattered:** the per-write op was garbage allocated between consecutive `TimedNode`s,
+    so a freshly filled TTL map spread its nodes over about twice the memory. Iterating 1M such
+    entries ran 1.5–3.5× the JDK map's time; it is now 1.07–1.26× (§15).
 
 **Why.** P10: a feature nobody uses should cost a few predictable branches, not a different shape
 of code. After this change, most benchmark rows are within error of the JDK map, and
@@ -1580,6 +1590,22 @@ When writes stop, only the factory cache empties itself.
     against 1.01× for ours.
   - Caffeine holds less memory for removed entries: 124 against 151–166 B per live entry at peak.
 
+**Iteration over TTL entries; shared `WriteOp`** (2026-12-05;
+`docs/bench-results/2026-12-05-shared-writeop/`).
+- **Cause found:** iteration over a freshly filled TTL map was slow because a garbage `WriteOp` sat
+  between consecutive nodes, not because of the per-entry check. Switching the check off saved
+  about 10 %; a full GC after filling (which compacts the garbage away) removed most of the gap.
+- **After the fix (§7.3), ns per entry, LOWER is better (1M sequential keys):** `forEach` 20.5 →
+  14.4, `values` 21.6 → 14.9, `reduceValues` 23.5 → 16.3 (the JDK map: 11.5, 11.9, 15.3). After a
+  full GC, and with scrambled keys, before and after are equal.
+- **What remains:** 1.07–1.26× the JDK map at 1M (the 8-byte larger `TimedNode` and the check);
+  `reduceValuesSequential` at 1K is 1.5× (the check, in the bulk-task loop).
+- **TTL writes:** updates with the default TTL +13–14 % (1 and 4 threads); per-entry TTLs and
+  put+remove unchanged.
+- **Benchmark options:** `-Dbench.keys=scrambled` and `-Dbench.gcAfterSetup=true` for
+  `IterationBenchmark`. Sequential keys make every map's traversal an ideal sequential sweep, so they
+  exaggerate layout effects; with scrambled keys every map misses the cache on each entry.
+
 
 ---
 
@@ -1587,7 +1613,7 @@ When writes stop, only the factory cache empties itself.
 
 | Suite | Tests | What it checks |
 |---|---|---|
-| `ExpiryTest` | 34 | with a manual ticker: rounding, every TTL argument, every write path on expired entries, views and bulk operations, budgets, re-filing, long TTLs, resizes and tree bins, serialization, drains inside a compute, the untimed→timed race, shared expiry, compaction, reads inside compute functions and `nextExpiryDelay` inside one never deadlocking |
+| `ExpiryTest` | 35 | with a manual ticker: rounding, every TTL argument, every write path on expired entries, views and bulk operations, budgets, re-filing, long TTLs, resizes and tree bins, serialization, drains inside a compute, the untimed→timed race, shared expiry, compaction, reads inside compute functions and `nextExpiryDelay` inside one never deadlocking, writes in one tick with different TTLs keeping their own deadlines (shared `WriteOp`) |
 | `EventTest` | 20 | what each operation reports; lite and per-key registrations; flattening; a multi-threaded mode-A replay against a model; listener `Error`s on writes, expiry drains and `clear()` leaving the map consistent |
 | `FactoryTest` | 23 | registry, schemes, conflicts, destroy and close, one thread for many caches, cached tick against the real clock, fallback, `MANUAL` and `OFF`, timely expiry by the real thread, identity in the timekeeper's work list, destroyed caches kept off it (also while a destroy races the first TTL write), an entry reported gone by `setTtl`/`getTtl` staying gone for reads on the cached tick |
 | `AsyncEventTest` | 15 | mode D: queue order with wrap-around, rejection and `rejectItem`, per-key order across modes A, B and D, destroy and flush, thread lifecycle, a multi-threaded replay |
@@ -1665,6 +1691,7 @@ Made later, from measurements or tests:
 | the expiry index in shards (one per 4 CPUs by default; `CacheConfig.expiryShards`), each drained by its own writers | §8.2, §9.1 |
 | a thread inside a drain never waits for another drain | §9.1 |
 | a maximum size that rejects (silently, `rejectItem` with `MAP_FULL`) instead of evicting; approximate; the size summed only near the limit | §10.9 |
+| timed writes without listeners share an immutable `WriteOp` per thread stripe (no garbage between nodes) | §7.3 |
 
 ---
 
@@ -1687,10 +1714,11 @@ Measured gaps that remain:
   factory caches are 10 % slower than on master at 1K (0.9 ns: the `instanceof TimedNode` check);
 - a hit on a TTL entry of a **standalone** map reads the clock (22 ns on the test VM, against a 7 ns
   lookup); factory caches read the cached tick instead;
-- iteration over 1 M plain entries is 1–7 % slower; over TTL entries 45–72 % slower (per-entry
-  check loop, not tuned);
-- TTL writes are about half as fast as plain writes on 16 threads (clock read, larger node, a
-  `WriteOp` per write, the drains): the next optimization would avoid the `WriteOp` allocation;
+- iteration over 1 M plain entries is 1–7 % slower; over TTL entries 7–26 % slower (the larger
+  node and the per-entry check), and `reduceValuesSequential` at 1K is 1.5× slower (2026-12-05);
+- TTL writes are about half as fast as plain writes on 16 threads (clock read, larger node, the
+  drains). Writes with per-entry TTLs that differ per write, or with listeners, still allocate a
+  `WriteOp`;
 - memory held for removed TTL entries: up to about 1.8× the live entries (§9.4);
 - under CPU saturation, mode D rejects events, because its queues are bounded by design;
 - mode-B put+remove runs at 0.8× Caffeine, because we deliver two events where it delivers one.

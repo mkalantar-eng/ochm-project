@@ -232,7 +232,8 @@ public final class CompareRunner {
                     : String.format(Locale.ROOT, "%.3f ± %.3f", c.score, c.error);
         }
 
-        static final List<String> IMPL_COLUMNS = List.of(COL_JDK, COL_OCHM, Maps.CAFFEINE, Maps.COHERENCE);
+        static final List<String> IMPL_COLUMNS = List.of(COL_JDK, COL_OCHM, Maps.OCHM_TTL, Maps.OCHM_CACHE,
+                Maps.CAFFEINE, Maps.COHERENCE);
 
         /** The columns present in this table, in a fixed order. */
         List<String> columns(boolean withVariant) {

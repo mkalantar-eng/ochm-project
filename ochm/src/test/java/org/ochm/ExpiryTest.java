@@ -50,6 +50,52 @@ class ExpiryTest {
         assertEquals(NEVER, m.getTtl("a"));
     }
 
+    /**
+     * Timed writes without listeners share one WriteOp per thread stripe while
+     * tick, deadline and KEEP_TTL match (sharedOp). Writes in one tick that
+     * differ in any of them must not get each other's deadline, and a listener
+     * registered later must still see every write.
+     */
+    @Test
+    void writesInOneTickWithDifferentTtlsKeepTheirOwnDeadlines() {
+        var m = map(Duration.ofMinutes(5));
+        for (int round = 0; round < 3; round++) {       // the shared op is reused across rounds
+            m.put("a" + round, "v", Duration.ofHours(1));
+            m.put("b" + round, "v", Duration.ofMinutes(10));
+            m.put("c" + round, "v");                     // default TTL
+            m.put("a" + round, "w", ExpiringMap.KEEP_TTL);
+            m.put("b" + round, "w");                     // default TTL replaces the 10 min
+            m.put("d" + round, "v", Duration.ofHours(1));
+        }
+        for (int round = 0; round < 3; round++) {
+            assertTtl(Duration.ofHours(1), m.getTtl("a" + round));
+            assertTtl(Duration.ofMinutes(5), m.getTtl("b" + round));
+            assertTtl(Duration.ofMinutes(5), m.getTtl("c" + round));
+            assertTtl(Duration.ofHours(1), m.getTtl("d" + round));
+        }
+        var events = new ArrayList<String>();
+        m.addMapListener(new MapListener<>() {
+            @Override public void entryInserted(MapEvent<String,String> e) { events.add("I " + e.getKey()); }
+            @Override public void entryUpdated(MapEvent<String,String> e) { events.add("U " + e.getKey()); }
+            @Override public void entryDeleted(MapEvent<String,String> e) { events.add("D " + e.getKey()); }
+        });
+        m.put("e", "v", Duration.ofHours(1));
+        m.put("a0", "x", ExpiringMap.KEEP_TTL);
+        assertEquals(List.of("I e", "U a0"), events);
+        assertTtl(Duration.ofHours(1), m.getTtl("a0"));
+        ticker.advance(Duration.ofMinutes(6));          // the 5 min entries expire, the 1 h ones stay
+        assertNull(m.get("b0"));
+        assertNull(m.get("c2"));
+        assertEquals("x", m.get("a0"));
+        assertEquals("v", m.get("d1"));
+    }
+
+    /** A TTL as reported, which is rounded up to the next tick: within one tick of expected. */
+    static void assertTtl(Duration expected, Duration actual) {
+        long diff = actual.toNanos() - expected.toNanos();
+        assertTrue(diff >= 0 && diff <= TICK, () -> "expected about " + expected + ", got " + actual);
+    }
+
     @Test
     void entryIsNeverHiddenBeforeItsTtlAndAtMostOneTickAfter() {
         var m = map(NEVER);
